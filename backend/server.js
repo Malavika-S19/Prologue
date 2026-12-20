@@ -1,31 +1,57 @@
-
-require("dotenv").config({ quiet: true });
+﻿require("dotenv").config({
+    path: require("path").resolve(__dirname, ".env"),
+    quiet: true
+});
 
 const express = require("express");
 const cors = require("cors");
+const helmet = require("helmet");
 const cookieParser = require("cookie-parser");
+
 const pool = require("./config/db");
+const authRoutes = require("./routes/authRoutes");
+
+const {
+    notFound,
+    errorHandler
+} = require("./middleware/errorMiddleware");
+
+const {
+    csrfProtection
+} = require("./middleware/csrfMiddleware");
+
+const {
+    startCleanup,
+    stopCleanup
+} = require("./services/accountCleanupService");
 
 const app = express();
-const PORT = process.env.PORT || 3000;
 
-// Middleware
+const PORT = Number(process.env.PORT || 3000);
+
+app.disable("x-powered-by");
+
+app.use(helmet());
+
 app.use(cors({
     origin: process.env.FRONTEND_URL,
     credentials: true
 }));
 
-app.use(express.json());
+app.use(express.json({
+    limit: "100kb"
+}));
+
 app.use(cookieParser());
 
-// Home route
+app.use("/api", csrfProtection);
+
 app.get("/", (req, res) => {
     res.json({
         message: "Welcome to Prologue Backend API"
     });
 });
 
-// Database health check
 app.get("/api/health", async (req, res) => {
     try {
         await pool.query("SELECT 1");
@@ -37,7 +63,10 @@ app.get("/api/health", async (req, res) => {
         });
 
     } catch (error) {
-        console.error("Database connection failed:", error.code);
+        console.error(
+            "Database connection failed:",
+            error.code
+        );
 
         res.status(503).json({
             status: "error",
@@ -47,7 +76,41 @@ app.get("/api/health", async (req, res) => {
     }
 });
 
-// Start the server
-app.listen(PORT, () => {
-    console.log(`Prologue server running on port ${PORT}`);
-});
+app.use("/api/auth", authRoutes);
+
+app.use(notFound);
+app.use(errorHandler);
+
+if (require.main === module) {
+    const server = app.listen(PORT, () => {
+        console.log(
+            `Prologue server running on port ${PORT}`
+        );
+
+        startCleanup();
+    });
+
+    let shuttingDown = false;
+
+    const shutdown = () => {
+        if (shuttingDown) return;
+
+        shuttingDown = true;
+
+        stopCleanup();
+
+        server.close(async () => {
+            try {
+                await pool.end();
+                process.exit(0);
+            } catch {
+                process.exit(1);
+            }
+        });
+    };
+
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
+}
+
+module.exports = app;
