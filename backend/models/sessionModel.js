@@ -1,18 +1,18 @@
-﻿const pool = require("../config/db");
+const pool = require("../config/db");
 
 const {
     generateRandomToken,
     hashToken
 } = require("../utils/tokenUtils");
 
-const createSession = async (userId, expectedPasswordHash) => {
+const createSession = async (userId, expectedPasswordHash, userAgent, expectedIdentifier) => {
     const connection = await pool.getConnection();
 
     try {
         await connection.beginTransaction();
 
         const [users] = await connection.execute(
-            `SELECT id, password_hash FROM users
+            `SELECT id, password_hash, email, username FROM users
              WHERE id = ? AND status = 'active'
              AND email_verified_at IS NOT NULL
              FOR UPDATE`,
@@ -21,7 +21,11 @@ const createSession = async (userId, expectedPasswordHash) => {
 
         if (
             !users.length ||
-            users[0].password_hash !== expectedPasswordHash
+            users[0].password_hash !== expectedPasswordHash ||
+            typeof expectedIdentifier !== "string" ||
+            (expectedIdentifier.includes("@")
+                ? users[0].email !== expectedIdentifier
+                : users[0].username !== expectedIdentifier)
         ) {
             await connection.rollback();
             return null;
@@ -29,11 +33,28 @@ const createSession = async (userId, expectedPasswordHash) => {
 
         const sessionId = generateRandomToken();
 
+        const safeAgent =
+            typeof userAgent === "string"
+                ? Array.from(userAgent).slice(0, 512).join("")
+                : null;
+
         await connection.execute(
             `INSERT INTO user_sessions
-             (id, user_id, expires_at)
-             VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL 24 HOUR)`,
-            [hashToken(sessionId), userId]
+             (
+                id,
+                user_id,
+                expires_at,
+                user_agent,
+                last_active_at
+             )
+             VALUES (
+                ?,
+                ?,
+                UTC_TIMESTAMP() + INTERVAL 24 HOUR,
+                ?,
+                UTC_TIMESTAMP()
+             )`,
+            [hashToken(sessionId), userId, safeAgent]
         );
 
         await connection.execute(

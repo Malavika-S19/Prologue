@@ -1,4 +1,4 @@
-﻿const pool = require("../config/db");
+const pool = require("../config/db");
 const otpService = require("../services/otpService");
 
 const {
@@ -6,7 +6,7 @@ const {
     hashToken
 } = require("../utils/tokenUtils");
 
-const createPasswordReset = async (userId) => {
+const createPasswordReset = async (userId, expectedEmail) => {
     const connection = await pool.getConnection();
 
     try {
@@ -16,8 +16,9 @@ const createPasswordReset = async (userId) => {
             `SELECT id FROM users
              WHERE id = ? AND status = 'active'
              AND email_verified_at IS NOT NULL
+             AND email = ?
              FOR UPDATE`,
-            [userId]
+            [userId, expectedEmail]
         );
 
         if (!users.length) {
@@ -72,7 +73,7 @@ const createPasswordReset = async (userId) => {
     }
 };
 
-const verifyResetOTP = async (userId, otp) => {
+const verifyResetOTP = async (userId, otp, expectedEmail) => {
     const connection = await pool.getConnection();
 
     try {
@@ -82,8 +83,9 @@ const verifyResetOTP = async (userId, otp) => {
             `SELECT id FROM users
              WHERE id = ? AND status = 'active'
              AND email_verified_at IS NOT NULL
+             AND email = ?
              FOR UPDATE`,
-            [userId]
+            [userId, expectedEmail]
         );
 
         if (!users.length) {
@@ -236,6 +238,34 @@ const resetPassword = async (resetToken, passwordHash) => {
             `UPDATE user_sessions
              SET revoked_at = UTC_TIMESTAMP()
              WHERE user_id = ? AND revoked_at IS NULL`,
+            [userId]
+        );
+
+        await connection.execute(
+            `UPDATE email_change_requests
+             SET invalidated_at = UTC_TIMESTAMP()
+             WHERE user_id = ?
+             AND verified_at IS NULL
+             AND invalidated_at IS NULL`,
+            [userId]
+        );
+
+        await connection.execute(
+            `UPDATE account_reactivation_requests
+             SET invalidated_at = UTC_TIMESTAMP()
+             WHERE user_id = ?
+             AND verified_at IS NULL
+             AND invalidated_at IS NULL`,
+            [userId]
+        );
+
+        await connection.execute(
+            `UPDATE account_deletion_requests
+             SET invalidated_at = UTC_TIMESTAMP()
+             WHERE user_id = ?
+             AND verified_at IS NULL
+             AND scheduled_at IS NULL
+             AND invalidated_at IS NULL`,
             [userId]
         );
 

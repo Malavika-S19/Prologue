@@ -1,6 +1,10 @@
-﻿const { verifyToken } = require("../utils/tokenUtils");
+const { verifyToken } = require("../utils/tokenUtils");
 
 const { COOKIE_NAME } = require("../utils/cookieUtils");
+
+const {
+    updateSessionActivity
+} = require("../models/sessionSettingsModel");
 
 const {
     findActiveSession
@@ -58,6 +62,18 @@ const authenticate = async (req, res, next) => {
 
         req.user = user;
         req.sessionId = payload.sid;
+
+        try {
+            await updateSessionActivity(
+                user.id,
+                payload.sid
+            );
+        } catch (activityError) {
+            console.error(
+                "Session activity update failed:",
+                activityError.code || activityError.name
+            );
+        }
 
         next();
 

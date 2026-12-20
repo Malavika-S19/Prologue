@@ -1,4 +1,4 @@
-﻿const authService = require("../services/authService");
+const authService = require("../services/authService");
 
 const {
     setAuthCookie,
@@ -59,7 +59,8 @@ const login = async (req, res) => {
 
     const result = await authService.login(
         identifier,
-        password
+        password,
+        req.get("User-Agent")
     );
 
     if (!result.success) {

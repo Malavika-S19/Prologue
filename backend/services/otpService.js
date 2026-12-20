@@ -29,7 +29,7 @@ const hashOTP = (otp, userId, purpose) => {
         throw new Error("Invalid OTP format.");
     }
 
-    if (!["email_verification", "password_reset"].includes(purpose)) {
+    if (!["email_verification", "password_reset", "email_change", "account_reactivation", "account_deletion", "account_deletion_cancellation"].includes(purpose)) {
         throw new Error("Invalid OTP purpose.");
     }
 

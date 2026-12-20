@@ -1,4 +1,4 @@
-﻿const nodemailer = require("nodemailer");
+const nodemailer = require("nodemailer");
 
 let transporter;
 
@@ -60,26 +60,48 @@ const sendOTPEmail = async (email, otp, purpose) => {
         throw new Error("Invalid email delivery parameters.");
     }
 
-    if (![
-        "email_verification",
-        "password_reset"
-    ].includes(purpose)) {
+    const templates = {
+        email_verification: {
+            subject: "Verify your Prologue account",
+            heading: "Welcome to Prologue!",
+            description: "Use this code to verify your email address."
+        },
+        password_reset: {
+            subject: "Reset your Prologue password",
+            heading: "Password reset request",
+            description: "Use this code to continue resetting your password."
+        },
+        email_change: {
+            subject: "Verify your new Prologue email",
+            heading: "Email address change",
+            description: "Use this code to verify your new email address."
+        },
+        account_reactivation: {
+            subject: "Reactivate your Prologue account",
+            heading: "Welcome back to Prologue!",
+            description: "Use this code to reactivate your account."
+        },
+        account_deletion: {
+            subject: "Confirm your Prologue account deletion",
+            heading: "Account deletion request",
+            description: "Use this code to schedule account deletion. You will have seven days to cancel the request."
+        },
+        account_deletion_cancellation: {
+            subject: "Cancel your Prologue account deletion",
+            heading: "Cancel account deletion",
+            description: "Use this code to cancel your scheduled account deletion and restore access."
+        }
+    };
+
+    if (!Object.hasOwn(templates, purpose)) {
         throw new Error("Invalid email purpose.");
     }
 
-    const isVerification = purpose === "email_verification";
-
-    const subject = isVerification
-        ? "Verify your Prologue account"
-        : "Reset your Prologue password";
-
-    const heading = isVerification
-        ? "Welcome to Prologue!"
-        : "Password reset request";
-
-    const description = isVerification
-        ? "Use this code to verify your email address."
-        : "Use this code to continue resetting your password.";
+    const {
+        subject,
+        heading,
+        description
+    } = templates[purpose];
 
     const text = [
         heading,
@@ -144,6 +166,73 @@ const sendOTPEmail = async (email, otp, purpose) => {
     };
 };
 
+const sendEmailChangeNotification = async (oldEmail) => {
+    if (
+        typeof oldEmail !== "string" ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(oldEmail)
+    ) {
+        throw new Error("Invalid notification recipient.");
+    }
+
+    const subject = "Security alert: Prologue email changed";
+
+    const text = [
+        "Your Prologue account email address has been changed.",
+        "Existing login sessions have been revoked.",
+        "If you made this change, no further action is required.",
+        "If you did not authorize this change, contact the Prologue team immediately.",
+        "Prologue - The Reading Club"
+    ].join("\n\n");
+
+    const html = `
+        <div style="background:#f4f0ea;padding:24px;
+                    font-family:Arial,sans-serif;">
+            <div style="max-width:480px;margin:auto;
+                        background:#ffffff;padding:32px;
+                        border-radius:12px;color:#30251e;">
+                <h1 style="font-family:Georgia,serif;
+                           color:#543b2b;">
+                    PROLOGUE
+                </h1>
+                <p>The Reading Club</p>
+                <hr style="border:0;border-top:1px solid #ddd;">
+                <h2>Account security alert</h2>
+                <p>Your Prologue account email address
+                   has been changed.</p>
+                <p>Existing login sessions have been revoked.</p>
+                <p>If you made this change,
+                   no further action is required.</p>
+                <p>If you did not authorize this change,
+                   contact the Prologue team immediately.</p>
+                <hr style="border:0;border-top:1px solid #ddd;">
+                <p style="font-size:12px;color:#777;">
+                    Prologue - The Reading Club
+                </p>
+            </div>
+        </div>
+    `;
+
+    const sender = process.env.EMAIL_MODE === "test"
+        ? "test@example.com"
+        : process.env.EMAIL_USER;
+
+    const result = await getTransporter().sendMail({
+        from: {
+            name: "Prologue - The Reading Club",
+            address: sender
+        },
+        to: oldEmail,
+        subject,
+        text,
+        html
+    });
+
+    return {
+        messageId: result.messageId,
+        simulated: process.env.EMAIL_MODE === "test"
+    };
+};
+
 const verifyEmailConnection = async () => {
     const mailer = getTransporter();
 
@@ -156,5 +245,6 @@ const verifyEmailConnection = async () => {
 
 module.exports = {
     sendOTPEmail,
+    sendEmailChangeNotification,
     verifyEmailConnection
 };

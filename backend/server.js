@@ -1,4 +1,4 @@
-﻿require("dotenv").config({
+require("dotenv").config({
     path: require("path").resolve(__dirname, ".env"),
     quiet: true
 });
@@ -77,6 +77,12 @@ app.get("/api/health", async (req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
+app.use("/api/profiles/me/picture", require("./routes/profilePictureRoutes"));
+app.use("/api/profiles", require("./routes/profileRoutes"));
+app.use("/api/account", require("./routes/accountVerificationRoutes"));
+app.use("/api/account", require("./routes/accountDeletionRoutes"));
+app.use("/api/account", require("./routes/accountRoutes"));
+app.use("/api/preferences", require("./routes/preferenceRoutes"));
 
 app.use(notFound);
 app.use(errorHandler);

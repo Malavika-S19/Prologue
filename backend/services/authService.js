@@ -1,4 +1,4 @@
-﻿const bcrypt = require("bcryptjs");
+const bcrypt = require("bcryptjs");
 
 const userModel = require("../models/userModel");
 const verificationModel = require("../models/emailVerificationModel");
@@ -111,7 +111,7 @@ const resendVerification = async (email) => {
     await sendVerification(user.id, user.email);
 };
 
-const login = async (identifier, password) => {
+const login = async (identifier, password, userAgent = null) => {
     const user = identifier.includes("@")
         ? await userModel.findUserByEmail(identifier)
         : await userModel.findUserByUsername(identifier);
@@ -149,7 +149,9 @@ const login = async (identifier, password) => {
 
     const sessionId = await sessionModel.createSession(
         user.id,
-        user.password_hash
+        user.password_hash,
+        userAgent,
+        identifier
     );
 
     if (!sessionId) {
@@ -200,7 +202,8 @@ const forgotPassword = async (email) => {
     }
 
     const result = await passwordResetModel.createPasswordReset(
-        user.id
+        user.id,
+        user.email
     );
 
     if (!result.success) {
@@ -230,7 +233,8 @@ const verifyPasswordResetOTP = async (email, otp) => {
 
     return passwordResetModel.verifyResetOTP(
         user.id,
-        otp
+        otp,
+        user.email
     );
 };
 
