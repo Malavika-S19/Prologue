@@ -50,69 +50,11 @@
   }));
 
 
-  // Reliable shared navigation: More and Explore Books can be opened/closed on every page.
-  const closeNavPanels = except => {
-    $$('.nav-more').forEach(wrapper => {
-      if (wrapper === except) return;
-      const panel = $('.nav-menu-box', wrapper);
-      const button = $('.nav-more-toggle', wrapper);
-      if (panel) panel.hidden = true;
-      if (button) button.setAttribute('aria-expanded', 'false');
-    });
-    $$('.nav-dropdown').forEach(wrapper => {
-      if (wrapper === except) return;
-      const panel = $('.nav-submenu', wrapper);
-      const button = $('.nav-submenu-toggle', wrapper);
-      if (panel) panel.hidden = true;
-      if (button) button.setAttribute('aria-expanded', 'false');
-    });
-  };
-
-  $$('.nav-more').forEach(wrapper => {
-    const button = $('.nav-more-toggle', wrapper);
-    const panel = $('.nav-menu-box', wrapper);
-    if (!button || !panel) return;
-    button.setAttribute('aria-haspopup', 'true');
-    button.addEventListener('click', event => {
-      event.preventDefault();
-      event.stopPropagation();
-      const shouldOpen = panel.hidden;
-      closeNavPanels(wrapper);
-      panel.hidden = !shouldOpen;
-      button.setAttribute('aria-expanded', String(shouldOpen));
-    });
-    panel.addEventListener('click', event => {
-      const link = event.target.closest('a');
-      if (link) {
-        panel.hidden = true;
-        button.setAttribute('aria-expanded', 'false');
-      }
-    });
-  });
-
-  $$('.nav-dropdown').forEach(wrapper => {
-    const button = $('.nav-submenu-toggle', wrapper);
-    const panel = $('.nav-submenu', wrapper);
-    if (!button || !panel) return;
-    button.setAttribute('aria-haspopup', 'true');
-    button.addEventListener('click', event => {
-      event.preventDefault();
-      event.stopPropagation();
-      const shouldOpen = panel.hidden;
-      closeNavPanels(wrapper);
-      panel.hidden = !shouldOpen;
-      button.setAttribute('aria-expanded', String(shouldOpen));
-    });
-  });
-
-  document.addEventListener('click', event => {
-    if (!event.target.closest('.nav-more, .nav-dropdown')) closeNavPanels();
-  });
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape') {
-      closeNavPanels();
-      $('.nav-more-toggle')?.focus();
-    }
+  // Add common module owner's common pages to the navigation on all legacy pages.
+  $$('.main-nav').forEach(menu => {
+    const links = [['Daily Thoughts','daily-thoughts.html'],['Literary Calendar','literary-calendar.html'],['My Profile','profile.html']];
+    links.forEach(([label,href]) => { if(!menu.querySelector(`a[href="${href}"]`)){ const a=document.createElement('a');a.href=href;a.textContent=label;menu.insertBefore(a,menu.querySelector('.nav-join')||null); } });
+    if(!menu.querySelector('a[href="login.html"]')){const a=document.createElement('a');a.href='login.html';a.textContent='Login';menu.insertBefore(a,menu.querySelector('.nav-join')||null);}
   });
 
   const menuButton = $('.menu-toggle');
@@ -123,17 +65,12 @@
       menuButton.setAttribute('aria-expanded', String(opened));
       menuButton.setAttribute('aria-label', opened ? 'Close navigation' : 'Open navigation');
       menuButton.textContent = opened ? '×' : '☰';
-      if (!opened) closeNavPanels();
     });
-    nav.addEventListener('click', event => {
-      const link = event.target.closest('a');
-      if (link && window.matchMedia('(max-width: 820px)').matches) {
-        nav.classList.remove('is-open');
-        menuButton.setAttribute('aria-expanded', 'false');
-        menuButton.setAttribute('aria-label', 'Open navigation');
-        menuButton.textContent = '☰';
-      }
-    });
+    $$('a', nav).forEach(link => link.addEventListener('click', () => {
+      nav.classList.remove('is-open');
+      menuButton.setAttribute('aria-expanded', 'false');
+      menuButton.textContent = '☰';
+    }));
   }
 
   const grid = $('#bookGrid');
