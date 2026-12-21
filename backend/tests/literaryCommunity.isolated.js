@@ -736,6 +736,500 @@ test("Authenticated literary HTTP integration", async () => {
     }
 });
 
+const gallery = require("../models/galleryModel");
+
+const {
+    validateCard
+} = require("../validators/galleryValidator");
+
+let galleryInput;
+let galleryPostId;
+
+test("Gallery templates are available", async () => {
+    const templates = await gallery.listTemplates();
+
+    assert.equal(templates.length, 6);
+});
+
+test("Gallery categories are available", async () => {
+    const categories = await gallery.listCategories();
+
+    assert.equal(categories.length, 4);
+
+    galleryInput = {
+        categoryId: categories[0].categoryId,
+        templateId: "1",
+        content: "Every page opens a new possibility.",
+        caption: "A literary reflection",
+        attribution: "Original writing",
+        visibility: "public"
+    };
+});
+
+test("Gallery rejects invalid colors", () => {
+    assert.throws(() => validateCard({
+        ...galleryInput,
+        backgroundColor: "invalid"
+    }), { code: "INVALID_PUBLICATION_INPUT" });
+});
+
+test("Gallery rejects unsupported fonts", () => {
+    assert.throws(() => validateCard({
+        ...galleryInput,
+        fontFamily: "unsupported"
+    }), { code: "INVALID_PUBLICATION_INPUT" });
+});
+
+test("Gallery rejects excessive card text", () => {
+    assert.throws(() => validateCard({
+        ...galleryInput,
+        content: "a".repeat(3001)
+    }), { code: "INVALID_PUBLICATION_INPUT" });
+});
+
+test("Gallery rejects invalid alignment", () => {
+    assert.throws(() => validateCard({
+        ...galleryInput,
+        textAlignment: "invalid"
+    }), { code: "INVALID_PUBLICATION_INPUT" });
+});
+
+test("Gallery rejects unknown templates", async () => {
+    await assert.rejects(
+        gallery.createCard(author, {
+            ...galleryInput,
+            templateId: "999999999"
+        }),
+        { code: "INVALID_PUBLICATION_INPUT" }
+    );
+});
+
+test("Gallery rejects writer categories", async () => {
+    await assert.rejects(
+        gallery.createCard(author, {
+            ...galleryInput,
+            categoryId: "1"
+        }),
+        { code: "INVALID_PUBLICATION_INPUT" }
+    );
+});
+
+test("Generic literary API cannot create incomplete cards", async () => {
+    await assert.rejects(
+        posts.createPost(author, {
+            section: "gallery",
+            content: "Incomplete card"
+        }),
+        { code: "INVALID_PUBLICATION_INPUT" }
+    );
+});
+
+test("Gallery creates a private draft", async () => {
+    const result = await gallery.createCard(
+        author,
+        galleryInput
+    );
+
+    galleryPostId = result.postId;
+
+    assert.ok(galleryPostId);
+    assert.equal(result.status, "draft");
+});
+
+test("Gallery owner can read draft", async () => {
+    const result = await gallery.getCard(
+        author,
+        galleryPostId
+    );
+
+    assert.equal(result.status, "draft");
+    assert.equal(result.backgroundColor, "#F5EBDD");
+    assert.equal(result.caption, galleryInput.caption);
+});
+
+test("Gallery draft is inaccessible to other users", async () => {
+    await assert.rejects(
+        gallery.getCard(reader, galleryPostId),
+        { code: "LIBRARY_STORY_NOT_FOUND" }
+    );
+});
+
+test("Gallery owner can list personal cards", async () => {
+    const result = await gallery.listCards(author, {}, true);
+
+    assert.ok(
+        result.cards.some(p => p.postId === galleryPostId)
+    );
+});
+
+test("Gallery supports template customization", async () => {
+    await gallery.updateCard(author, galleryPostId, {
+        ...galleryInput,
+        backgroundColor: "#123456",
+        textColor: "#FFFFFF",
+        fontFamily: "sans-serif",
+        textAlignment: "left"
+    });
+
+    const result = await gallery.getCard(
+        author,
+        galleryPostId
+    );
+
+    assert.equal(result.backgroundColor, "#123456");
+    assert.equal(result.textColor, "#FFFFFF");
+    assert.equal(result.fontFamily, "sans-serif");
+    assert.equal(result.textAlignment, "left");
+});
+
+test("Gallery prevents unauthorized editing", async () => {
+    await assert.rejects(
+        gallery.updateCard(reader, galleryPostId, galleryInput),
+        { code: "LIBRARY_STORY_NOT_FOUND" }
+    );
+});
+
+test("Gallery supports existing publishing system", async () => {
+    await posts.publishPost(author, galleryPostId);
+
+    const result = await gallery.getCard(
+        reader,
+        galleryPostId
+    );
+
+    assert.equal(result.status, "published");
+});
+
+test("Published gallery card appears in feed", async () => {
+    const result = await gallery.listCards(reader);
+
+    assert.ok(
+        result.cards.some(p => p.postId === galleryPostId)
+    );
+});
+
+test("Gallery supports shared likes", async () => {
+    await engagement.setLike(reader, galleryPostId, true);
+
+    const result = await engagement.getEngagement(
+        reader,
+        galleryPostId
+    );
+
+    assert.equal(result.liked, true);
+});
+
+test("Gallery supports shared bookmarks", async () => {
+    await engagement.setBookmark(
+        reader,
+        galleryPostId,
+        true
+    );
+
+    const result = await engagement.getEngagement(
+        reader,
+        galleryPostId
+    );
+
+    assert.equal(result.bookmarked, true);
+});
+
+test("Gallery supports shared comments", async () => {
+    const result = await comments.createComment(
+        reader,
+        galleryPostId,
+        { content: "Beautiful literary card." }
+    );
+
+    assert.ok(result.commentId);
+});
+
+test("Gallery supports shared tags", async () => {
+    await engagement.setTags(
+        author,
+        galleryPostId,
+        ["literature", "reflection"]
+    );
+
+    const result = await engagement.getTags(
+        reader,
+        galleryPostId
+    );
+
+    assert.ok(result.tags.includes("literature"));
+});
+
+test("Gallery supports administrator featuring", async () => {
+    await challenges.setFeatured(
+        admin,
+        galleryPostId,
+        { displayOrder: 0 }
+    );
+
+    const result = await gallery.listFeatured();
+
+    assert.ok(
+        result.some(p => p.postId === galleryPostId)
+    );
+});
+
+test("Gallery enforces private card visibility", async () => {
+    await gallery.updateCard(author, galleryPostId, {
+        ...galleryInput,
+        visibility: "private"
+    });
+
+    await assert.rejects(
+        gallery.getCard(reader, galleryPostId),
+        { code: "LIBRARY_STORY_NOT_FOUND" }
+    );
+
+    const featured = await gallery.listFeatured();
+
+    assert.ok(
+        !featured.some(p => p.postId === galleryPostId)
+    );
+});
+
+test("Gallery excludes private cards from other users feed", async () => {
+    const result = await gallery.listCards(reader);
+
+    assert.ok(
+        !result.cards.some(p => p.postId === galleryPostId)
+    );
+});
+
+test("Gallery supports existing deletion system", async () => {
+    await posts.deletePost(author, galleryPostId);
+
+    await assert.rejects(
+        gallery.getCard(author, galleryPostId),
+        { code: "LIBRARY_STORY_NOT_FOUND" }
+    );
+});
+
+test("Authenticated Gallery HTTP integration", async () => {
+    const app = require("../server");
+    const { createSession } = require("../models/sessionModel");
+    const { generateToken } = require("../utils/tokenUtils");
+    const { COOKIE_NAME } = require("../utils/cookieUtils");
+
+    async function cookieFor(userId) {
+        const fixture = fixtures.find(f => f.id === userId);
+        assert.ok(fixture);
+
+        const sessionId = await createSession(
+            userId,
+            "unused-test-password-hash",
+            "Gallery API Test",
+            fixture.email
+        );
+
+        return COOKIE_NAME + "=" +
+            generateToken(userId, sessionId);
+    }
+
+    const authorCookie = await cookieFor(author);
+    const readerCookie = await cookieFor(reader);
+    const adminCookie = await cookieFor(admin);
+
+    const server = await new Promise((resolve, reject) => {
+        const instance = app.listen(0, "127.0.0.1", () => {
+            resolve(instance);
+        });
+
+        instance.once("error", reject);
+    });
+
+    const base = "http://127.0.0.1:" +
+        server.address().port + "/api";
+
+    async function request(path, cookie, method = "GET", body) {
+        const headers = {
+            Origin: process.env.FRONTEND_URL
+        };
+
+        if (cookie) headers.Cookie = cookie;
+
+        if (body !== undefined) {
+            headers["Content-Type"] = "application/json";
+        }
+
+        const response = await fetch(base + path, {
+            method,
+            headers,
+            body: body === undefined
+                ? undefined
+                : JSON.stringify(body)
+        });
+
+        return {
+            status: response.status,
+            body: await response.json()
+        };
+    }
+
+    try {
+        let r = await request("/gallery/feed");
+        assert.equal(r.status, 401);
+
+        r = await request("/gallery/templates", readerCookie);
+        assert.equal(r.status, 200);
+        assert.equal(r.body.length, 6);
+
+        r = await request("/gallery/categories", readerCookie);
+        assert.equal(r.status, 200);
+        assert.equal(r.body.length, 4);
+
+        r = await request(
+            "/gallery/cards",
+            authorCookie,
+            "POST",
+            {
+                ...galleryInput,
+                backgroundColor: "invalid"
+            }
+        );
+
+        assert.equal(r.status, 400);
+
+        r = await request(
+            "/gallery/cards",
+            authorCookie,
+            "POST",
+            galleryInput
+        );
+
+        assert.equal(r.status, 201);
+
+        const id = r.body.postId;
+        assert.ok(id);
+
+        const cardPath = "/gallery/cards/" + id;
+        const postPath = "/literary/posts/" + id;
+
+        r = await request(cardPath, readerCookie);
+        assert.equal(r.status, 404);
+
+        r = await request(cardPath, authorCookie);
+        assert.equal(r.status, 200);
+        assert.equal(r.body.status, "draft");
+
+        r = await request(
+            cardPath,
+            readerCookie,
+            "PUT",
+            galleryInput
+        );
+
+        assert.equal(r.status, 404);
+
+        r = await request(
+            cardPath,
+            authorCookie,
+            "PUT",
+            {
+                ...galleryInput,
+                backgroundColor: "#123456"
+            }
+        );
+
+        assert.equal(r.status, 200);
+
+        r = await request(
+            postPath + "/publish",
+            authorCookie,
+            "POST",
+            {}
+        );
+
+        assert.equal(r.status, 200);
+
+        r = await request(cardPath, readerCookie);
+        assert.equal(r.status, 200);
+        assert.equal(r.body.backgroundColor, "#123456");
+
+        r = await request("/gallery/feed", readerCookie);
+        assert.equal(r.status, 200);
+
+        assert.ok(
+            r.body.cards.some(p => p.postId === id)
+        );
+
+        r = await request(
+            postPath + "/like",
+            readerCookie,
+            "PUT",
+            {}
+        );
+
+        assert.equal(r.status, 200);
+
+        const featuredPath = "/literary/admin/featured/" + id;
+
+        r = await request(
+            featuredPath,
+            readerCookie,
+            "PUT",
+            { displayOrder: 0 }
+        );
+
+        assert.equal(r.status, 403);
+
+        r = await request(
+            featuredPath,
+            adminCookie,
+            "PUT",
+            { displayOrder: 0 }
+        );
+
+        assert.equal(r.status, 200);
+
+        r = await request("/gallery/featured", readerCookie);
+        assert.equal(r.status, 200);
+
+        assert.ok(
+            r.body.some(p => p.postId === id)
+        );
+
+        r = await request(
+            cardPath,
+            authorCookie,
+            "PUT",
+            {
+                ...galleryInput,
+                visibility: "private"
+            }
+        );
+
+        assert.equal(r.status, 200);
+
+        r = await request(cardPath, readerCookie);
+        assert.equal(r.status, 404);
+
+        r = await request("/gallery/featured", readerCookie);
+        assert.equal(r.status, 200);
+
+        assert.ok(
+            !r.body.some(p => p.postId === id)
+        );
+
+        r = await request(
+            postPath,
+            authorCookie,
+            "DELETE"
+        );
+
+        assert.equal(r.status, 200);
+
+        r = await request(cardPath, authorCookie);
+        assert.equal(r.status, 404);
+
+    } finally {
+        await new Promise(resolve => server.close(resolve));
+    }
+});
+
 test.after(async () => {
     try {
         if (!safe) return;

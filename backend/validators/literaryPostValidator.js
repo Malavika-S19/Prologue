@@ -86,7 +86,7 @@ function validateFeed(query = {}) {
 
     if (
         section !== null &&
-        !["writer", "community"].includes(section)
+        !["writer", "community", "gallery"].includes(section)
     ) {
         invalid();
     }

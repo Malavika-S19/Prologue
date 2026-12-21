@@ -54,7 +54,7 @@ async function setFeatured(userId, postId, input) {
             FROM literary_posts p
             JOIN users u ON u.id = p.user_id
             WHERE p.id = ?
-              AND p.section = 'writer'
+              AND p.section IN ('writer', 'gallery')
               AND p.status = 'published'
               AND p.visibility = 'public'
               AND u.status = 'active'

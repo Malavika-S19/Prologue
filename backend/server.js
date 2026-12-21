@@ -87,6 +87,8 @@ app.use("/api/preferences", require("./routes/preferenceRoutes"));
 app.use("/api/ai", require("./routes/aiStoryRoutes"));
 app.use("/api/literary", require("./routes/literaryRoutes"));
 
+app.use("/api/gallery", require("./routes/galleryRoutes"));
+
 app.use(notFound);
 app.use(errorHandler);
 

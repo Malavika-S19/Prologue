@@ -28,6 +28,7 @@ For a fresh local database, execute these scripts in order:
 15. `database/story_discovery_metadata.sql`
 16. `database/story_discovery_curation.sql`
 17. `database/literary_community.sql`
+18. `database/literary_gallery.sql`
 
 Select `prologue_db` before executing migrations that do not specify a database.
 
