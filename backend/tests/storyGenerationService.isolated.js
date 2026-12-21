@@ -1491,3 +1491,252 @@ test("Repeated continuation request does not charge twice", async () => {
     await assertBalance(fixture.userId, 2, 0);
 });
 
+
+async function expireTestReservation(userId, requestId) {
+    const [updated] = await pool.execute(`
+        UPDATE ai_generation_requests
+        SET reservation_expires_at =
+            DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 SECOND),
+            reserved_at =
+            DATE_SUB(UTC_TIMESTAMP(), INTERVAL 10 MINUTE)
+        WHERE id = ?
+          AND user_id = ?
+          AND status IN ('reserved', 'processing')
+    `, [requestId, userId]);
+
+    assert.equal(updated.affectedRows, 1);
+}
+
+test("Expired reservation permits a new generation", async () => {
+    const userId = await createUser();
+
+    const oldRequest = request(userId);
+    const old = await reserveCredits(oldRequest);
+
+    await assertBalance(userId, 0, 1);
+
+    await expireTestReservation(
+        userId,
+        old.requestId
+    );
+
+    const fresh = await reserveCredits(
+        request(userId)
+    );
+
+    assert.equal(fresh.created, true);
+
+    const expired = await getGenerationRequest(
+        userId,
+        oldRequest.idempotencyKey
+    );
+
+    assert.equal(expired.status, "failed");
+    assert.equal(expired.credit_status, "released");
+    assert.equal(
+        expired.failure_code,
+        "RESERVATION_EXPIRED"
+    );
+
+    await assertBalance(userId, 0, 1);
+
+    await releaseCredits({
+        userId,
+        requestId: fresh.requestId,
+        failureCode: "GENERATION_CANCELLED"
+    });
+
+    await assertBalance(userId, 0, 0);
+});
+
+test("Expired duplicate request returns released state", async () => {
+    const userId = await createUser();
+
+    const req = request(userId);
+    const first = await reserveCredits(req);
+
+    await expireTestReservation(
+        userId,
+        first.requestId
+    );
+
+    const duplicate = await reserveCredits(req);
+
+    assert.equal(duplicate.created, false);
+    assert.equal(duplicate.status, "failed");
+    assert.equal(duplicate.creditStatus, "released");
+    assert.equal(
+        duplicate.failureCode,
+        "RESERVATION_EXPIRED"
+    );
+
+    await assertBalance(userId, 0, 0);
+});
+
+test("Expired processing request cannot charge credits", async () => {
+    const userId = await createUser();
+
+    const old = await reserveCredits(
+        request(userId)
+    );
+
+    await startProcessing({
+        userId,
+        requestId: old.requestId
+    });
+
+    await expireTestReservation(
+        userId,
+        old.requestId
+    );
+
+    const fresh = await reserveCredits(
+        request(userId)
+    );
+
+    await assert.rejects(
+        completeGeneration({
+            userId,
+            requestId: old.requestId,
+            story: sampleResponse({
+                storyType: "normal",
+                length: "short",
+                language: "en"
+            })
+        }),
+        { code: "INVALID_REQUEST_STATE" }
+    );
+
+    assert.equal(await countStories(userId), 0);
+
+    await assertBalance(userId, 0, 1);
+
+    await releaseCredits({
+        userId,
+        requestId: fresh.requestId,
+        failureCode: "GENERATION_CANCELLED"
+    });
+
+    await assertBalance(userId, 0, 0);
+});
+
+test("Concurrent recovery cannot refund twice", async () => {
+    const userId = await createUser();
+
+    const old = await reserveCredits(
+        request(userId)
+    );
+
+    await expireTestReservation(
+        userId,
+        old.requestId
+    );
+
+    const results = await Promise.allSettled([
+        reserveCredits(request(userId)),
+        reserveCredits(request(userId))
+    ]);
+
+    const successful = results.filter(
+        result => result.status === "fulfilled"
+    );
+
+    const rejected = results.filter(
+        result => result.status === "rejected"
+    );
+
+    assert.equal(successful.length, 1);
+    assert.equal(rejected.length, 1);
+
+    assert.equal(
+        rejected[0].reason.code,
+        "AI_GENERATION_IN_PROGRESS"
+    );
+
+    await assertBalance(userId, 0, 1);
+
+    await releaseCredits({
+        userId,
+        requestId: successful[0].value.requestId,
+        failureCode: "GENERATION_CANCELLED"
+    });
+
+    await assertBalance(userId, 0, 0);
+});
+
+
+test("Reused chapter rejects conflicting idempotency key", async () => {
+    const fixture = await createInteractiveFixture();
+
+    const choices = await continuationChoices(
+        fixture.storyId,
+        fixture.chapterId
+    );
+
+    const { service, calls } = continuationSetup();
+
+    const first = continuationRequest(
+        fixture, choices[0].id
+    );
+
+    const second = continuationRequest(
+        fixture, choices[1].id
+    );
+
+    await service.continueStory(first);
+    await service.continueStory(second);
+
+    await assert.rejects(
+        service.continueStory({
+            ...first,
+            idempotencyKey: second.idempotencyKey
+        }),
+        { code: "AI_IDEMPOTENCY_CONFLICT" }
+    );
+
+    assert.equal(calls(), 2);
+
+    await assertBalance(fixture.userId, 3, 0);
+});
+
+test("Concurrent identical continuation charges only once", async () => {
+    const fixture = await createInteractiveFixture();
+
+    const choices = await continuationChoices(
+        fixture.storyId,
+        fixture.chapterId
+    );
+
+    const { service, calls } = continuationSetup();
+
+    const req = continuationRequest(
+        fixture, choices[0].id
+    );
+
+    const results = await Promise.all([
+        service.continueStory(req),
+        service.continueStory(req)
+    ]);
+
+    assert.equal(calls(), 1);
+
+    const completed = results.find(
+        result => result.status === "succeeded"
+    );
+
+    assert.ok(completed);
+
+    const updated = await continuationChoices(
+        fixture.storyId,
+        fixture.chapterId
+    );
+
+    assert.equal(
+        updated[0].nextChapterId,
+        completed.chapterId
+    );
+
+    await assertBalance(fixture.userId, 2, 0);
+    assert.equal(await getRequestCount(fixture.userId), 2);
+});
+

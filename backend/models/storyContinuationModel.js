@@ -105,3 +105,46 @@ module.exports = {
     StoryContinuationError,
     getContinuationContext
 };
+
+async function findContinuationRequest({
+    userId,
+    identity
+}) {
+    validateUserId(userId);
+
+    const [rows] = await pool.execute(`
+        SELECT
+            CAST(id AS CHAR) AS requestId,
+            request_hash,
+            operation,
+            status,
+            credit_status AS creditStatus,
+            CAST(story_id AS CHAR) AS storyId,
+            CAST(result_chapter_id AS CHAR) AS chapterId,
+            failure_code AS failureCode
+        FROM ai_generation_requests
+        WHERE user_id = ?
+          AND idempotency_key = ?
+    `, [userId, identity.idempotencyKey]);
+
+    if (rows.length === 0) {
+        return null;
+    }
+
+    const existing = rows[0];
+
+    if (
+        existing.request_hash !== identity.requestHash ||
+        existing.operation !== identity.operation
+    ) {
+        throw new StoryContinuationError(
+            "AI_IDEMPOTENCY_CONFLICT"
+        );
+    }
+
+    return existing;
+}
+
+module.exports.findContinuationRequest =
+    findContinuationRequest;
+

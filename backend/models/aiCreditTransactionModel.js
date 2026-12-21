@@ -26,6 +26,83 @@ function validateUserId(userId) {
     return userId;
 }
 
+async function recoverExpiredReservations(
+    connection,
+    userId
+) {
+    const [expired] = await connection.execute(`
+        SELECT
+            CAST(id AS CHAR) AS id,
+            CAST(daily_usage_id AS CHAR) AS daily_usage_id,
+            DATE_FORMAT(
+                usage_date, '%Y-%m-%d'
+            ) AS usage_date,
+            operation,
+            credit_cost
+        FROM ai_generation_requests
+        WHERE user_id = ?
+          AND status IN ('reserved', 'processing')
+          AND credit_status = 'reserved'
+          AND reservation_expires_at <= UTC_TIMESTAMP()
+        ORDER BY id
+        FOR UPDATE
+    `, [userId]);
+
+    for (const request of expired) {
+        if (
+            request.credit_cost !==
+            getCreditCost(request.operation)
+        ) {
+            throw new AICreditError(
+                "INVALID_CREDIT_COST"
+            );
+        }
+
+        const [refunded] = await connection.execute(`
+            UPDATE ai_daily_usage
+            SET reserved_credits =
+                reserved_credits - ?
+            WHERE id = ?
+              AND user_id = ?
+              AND usage_date = ?
+              AND reserved_credits >= ?
+        `, [
+            request.credit_cost,
+            request.daily_usage_id,
+            userId,
+            request.usage_date,
+            request.credit_cost
+        ]);
+
+        if (refunded.affectedRows !== 1) {
+            throw new AICreditError(
+                "AI_CREDIT_RELEASE_FAILED"
+            );
+        }
+
+        const [settled] = await connection.execute(`
+            UPDATE ai_generation_requests
+            SET status = 'failed',
+                credit_status = 'released',
+                failure_code = 'RESERVATION_EXPIRED',
+                completed_at = UTC_TIMESTAMP()
+            WHERE id = ?
+              AND user_id = ?
+              AND status IN ('reserved', 'processing')
+              AND credit_status = 'reserved'
+              AND reservation_expires_at <= UTC_TIMESTAMP()
+        `, [request.id, userId]);
+
+        if (settled.affectedRows !== 1) {
+            throw new AICreditError(
+                "AI_REQUEST_SETTLEMENT_FAILED"
+            );
+        }
+    }
+
+    return expired.length;
+}
+
 async function reserveCreditsOnce({
     userId,
     operation,
@@ -67,6 +144,11 @@ async function reserveCreditsOnce({
         ) {
             throw new AICreditError("AI_USER_INELIGIBLE");
         }
+
+        await recoverExpiredReservations(
+            connection,
+            userId
+        );
 
         // Check existing request before checking daily limits.
         const [existing] = await connection.execute(`
@@ -328,5 +410,6 @@ module.exports = {
     validateUserId,
     reserveCredits
 };
+
 
 

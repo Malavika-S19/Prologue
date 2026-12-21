@@ -41,7 +41,7 @@ const {
 } = require("./storyResponseValidator");
 
 const {
-    getContinuationContext
+    getContinuationContext, findContinuationRequest
 } = require("../../models/storyContinuationModel");
 
 const {
@@ -99,6 +99,7 @@ function createStoryGenerationService(
         buildConfirmedStoryPrompt,
         validateStoryResponse,
         getContinuationContext,
+        findContinuationRequest,
         createContinuationIdentity,
         buildContinuationPrompt,
         validateContinuationResponse,
@@ -200,6 +201,14 @@ function createStoryGenerationService(
                 context,
                 idempotencyKey
             );
+
+        // Check stored request identity before free reuse.
+        if (context.nextChapterId !== null) {
+            await deps.findContinuationRequest({
+                userId,
+                identity
+            });
+        }
 
         // Reuse previously generated chapters.
         if (context.nextChapterId !== null) {
@@ -539,4 +548,5 @@ module.exports = {
         defaultService.generateStory,
     continueStory: defaultService.continueStory
 };
+
 
