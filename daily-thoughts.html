@@ -1,1 +1,727 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Daily literary thought, archive and favourites."><title>Daily Thoughts | PROLOGUE</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="shared.css"></head><body><header class="site-header masthead-header"><div class="masthead"><a class="masthead-side masthead-institution" href="index.html"><img src="assets/lbs-emblem.png" alt="LBSITW emblem" class="institution-logo"></a><a class="masthead-title" href="index.html"><span class="masthead-kicker">LBSITW PRESENTS</span><strong>PROLOGUE</strong><span class="masthead-subtitle"><i></i>THE READING CLUB<i></i></span></a><a class="masthead-side masthead-prologue" href="index.html"><img src="assets/prologue-emblem-transparent.png" alt="PROLOGUE emblem" class="masthead-prologue-logo"></a></div><button class="theme-toggle" type="button" aria-label="Switch theme">☾</button><div class="nav-band"><button class="menu-toggle" aria-label="Open navigation" aria-expanded="false">☰</button><nav class="main-nav" aria-label="Main navigation"><a href="index.html">Home</a><a href="about.html">About</a><a href="books.html">Explore Books</a><a href="daily-thoughts.html">Daily Thoughts</a><a href="literary-calendar.html">Literary Calendar</a><a href="contact.html">Contact</a><a href="profile.html">My Profile</a><a class="nav-join" href="register.html">Join / Register</a></nav></div></header><main><section class="page-hero"><p class="eyebrow">A SMALL THOUGHT FOR TODAY</p><h1>Words to carry<br><em>through the day.</em></h1><p>Pause, reflect and keep the words that speak to you.</p></section><section class="section mal-page-grid"><div class="thought-card large-thought"><p class="eyebrow">TODAY’S THOUGHT</p><span class="thought-mark">“</span><blockquote id="thoughtText">There is no friend as loyal as a book.</blockquote><p id="thoughtAuthor">— A literary thought</p><div class="thought-actions"><button class="button button-dark" id="saveThought" type="button">♡ Save thought</button><button class="button button-light" id="shareThought" type="button">Share ↗</button></div><p id="thoughtStatus" class="form-status" role="status"></p></div><aside class="side-note"><p class="eyebrow">YOUR COLLECTION</p><h2>Saved thoughts</h2><div id="savedThoughts">Sign in to sync favourites. Until then, saved thoughts stay in this browser.</div></aside></section><section class="section"><div class="section-heading"><p class="eyebrow">LOOKING BACK</p><h2>Thought archive</h2></div><div id="thoughtArchive" class="thought-archive"><article class="community-card"><h3>Thought archive</h3><p>Connect to the shared database API to load archived thoughts.</p></article></div></section></main><footer class="site-footer"><a class="footer-brand" href="index.html">PROLOGUE<span>THE READING CLUB OF LBSITW</span></a><p>Made for readers, dreamers, and the beautifully curious.</p><div class="footer-links"><a href="daily-thoughts.html">Daily Thoughts</a><a href="literary-calendar.html">Literary Calendar</a><a href="contact.html">Contact</a><a href="profile.html">My Profile</a></div><small>© <span data-year></span> PROLOGUE · The Reading Club of LBSITW</small></footer><script src="script.js"></script><script src="shared.js"></script></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Daily literary thought, archive and favourites.">
+<title>Daily Thoughts | PROLOGUE</title>
+
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="shared.css">
+
+<style>
+/* Daily Thoughts additions - preserve the existing PROLOGUE theme */
+
+.mal-page-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(260px, 0.8fr);
+  gap: 25px;
+  align-items: stretch;
+}
+
+.large-thought {
+  min-width: 0;
+}
+
+.thought-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 25px;
+}
+
+.thought-actions button {
+  cursor: pointer;
+}
+
+#thoughtStatus {
+  margin-top: 15px;
+  min-height: 22px;
+}
+
+#savedThoughts {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.saved-thought-item {
+  padding: 16px;
+  background: rgba(255,255,255,0.45);
+  border: 1px solid rgba(164,123,66,0.25);
+}
+
+.saved-thought-item p {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 19px;
+  font-style: italic;
+  line-height: 1.5;
+  margin-bottom: 12px;
+}
+
+.saved-thought-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.saved-thought-actions button {
+  font: inherit;
+  font-size: 12px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.saved-empty {
+  color: #88776a;
+  font-size: 13px;
+  line-height: 1.7;
+  padding: 12px 0;
+}
+
+.thought-archive {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.archive-thought {
+  padding: 22px;
+  background: rgba(255,255,255,0.5);
+  border: 1px solid rgba(164,123,66,0.25);
+}
+
+.archive-thought p {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 22px;
+  font-style: italic;
+  line-height: 1.5;
+  margin-bottom: 15px;
+}
+
+.archive-thought button {
+  cursor: pointer;
+}
+
+@media(max-width: 750px) {
+  .mal-page-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .thought-archive {
+    grid-template-columns: 1fr;
+  }
+}
+</style>
+</head>
+
+<body>
+
+<header class="site-header masthead-header">
+
+  <div class="masthead">
+
+    <a class="masthead-side masthead-institution"
+       href="index.html" aria-label="LBSITW home">
+
+      <img src="assets/lbs-emblem.png"
+           alt="LBSITW emblem"
+           class="institution-logo"
+           onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
+
+      <span class="institution-fallback" aria-hidden="true">
+        LBS<br><small>ITW</small>
+      </span>
+
+    </a>
+
+    <a class="masthead-title"
+       href="index.html" aria-label="PROLOGUE home">
+
+      <span class="masthead-kicker">LBSITW PRESENTS</span>
+      <strong>PROLOGUE</strong>
+
+      <span class="masthead-subtitle">
+        <i></i>THE READING CLUB<i></i>
+      </span>
+
+    </a>
+
+    <a class="masthead-side masthead-prologue"
+       href="index.html" aria-label="PROLOGUE home">
+
+      <img src="assets/prologue-emblem-transparent.png"
+           alt="PROLOGUE emblem"
+           class="masthead-prologue-logo">
+
+    </a>
+
+  </div>
+
+  <button class="theme-toggle"
+          type="button"
+          aria-label="Switch to dark mode"
+          aria-pressed="false"
+          title="Change colour theme">☾</button>
+
+  <div class="nav-band">
+
+    <button class="menu-toggle"
+            aria-label="Open navigation"
+            aria-expanded="false"
+            type="button">☰</button>
+
+    <nav class="main-nav" aria-label="Main navigation">
+
+      <a href="index.html">Home</a>
+      <a href="about.html">About</a>
+      <a href="why-join.html">Why Join</a>
+
+      <div class="nav-dropdown">
+
+        <div class="nav-dropdown-trigger">
+          <a href="books.html">Explore Books</a>
+
+          <button class="nav-submenu-toggle"
+                  type="button"
+                  aria-label="Show Explore Books links"
+                  aria-expanded="false"
+                  aria-controls="booksSubmenu">▾</button>
+        </div>
+
+        <div class="nav-submenu" id="booksSubmenu" hidden>
+          <a href="books.html">Book Catalogue</a>
+          <a href="reading-lists.html">My Reading Lists</a>
+        </div>
+
+      </div>
+
+      <a href="prologue-weekly.html">Prologue Weekly</a>
+      <a href="events.html">Events</a>
+      <a href="dashboard.html">Dashboard</a>
+      <a href="join.html">Join Us</a>
+      <a href="login.html">Login</a>
+
+      <div class="nav-more">
+
+        <button class="nav-more-toggle"
+                type="button"
+                aria-expanded="false"
+                aria-controls="navMoreMenu">☰ More</button>
+
+        <div class="nav-menu-box" id="navMoreMenu" hidden>
+          <a href="daily-thoughts.html" class="active" aria-current="page">Daily Thoughts</a>
+          <a href="ai-stories.html">AI Stories</a>
+          <a href="community.html">Community</a>
+          <a href="writers-corner.html">Writers Corner</a>
+          <a href="literary-calendar.html">Literary Calendar</a>
+          <a href="gallery.html">Gallery</a>
+          <a href="contact.html">Contact</a>
+          <a href="profile.html">My Profile</a>
+        </div>
+
+      </div>
+
+    </nav>
+  </div>
+
+</header>
+
+<main>
+
+  <!-- PAGE INTRODUCTION -->
+
+  <section class="page-hero">
+
+    <p class="eyebrow">A SMALL THOUGHT FOR TODAY</p>
+
+    <h1>Words to carry<br><em>through the day.</em></h1>
+
+    <p>Pause, reflect and keep the words that speak to you.</p>
+
+  </section>
+
+
+  <!-- MAIN THOUGHT AND SAVED THOUGHTS -->
+
+  <section class="section mal-page-grid">
+
+    <div class="thought-card large-thought">
+
+      <p class="eyebrow">TODAY'S THOUGHT</p>
+
+      <span class="thought-mark">“</span>
+
+      <blockquote id="thoughtText">
+        There is no friend as loyal as a book.
+      </blockquote>
+
+      <p id="thoughtAuthor">— A literary thought</p>
+
+      <div class="thought-actions">
+
+        <button class="button button-dark"
+                id="newThought"
+                type="button">
+          ↻ New Thought
+        </button>
+
+        <button class="button button-light"
+                id="saveThought"
+                type="button">
+          ♡ Save Thought
+        </button>
+
+        <button class="button button-light"
+                id="shareThought"
+                type="button">
+          Share ↗
+        </button>
+
+      </div>
+
+      <p id="thoughtStatus"
+         class="form-status"
+         role="status"
+         aria-live="polite"></p>
+
+    </div>
+
+
+    <!-- SAVED THOUGHTS SIDE SECTION -->
+
+    <aside class="side-note">
+
+      <p class="eyebrow">YOUR COLLECTION</p>
+
+      <h2>Saved Thoughts</h2>
+
+      <div id="savedThoughts">
+        <p class="saved-empty">
+          Your saved thoughts will appear here.
+        </p>
+      </div>
+
+    </aside>
+
+  </section>
+
+
+  <!-- THOUGHT ARCHIVE -->
+
+  <section class="section">
+
+    <div class="section-heading">
+
+      <p class="eyebrow">LOOKING BACK</p>
+
+      <h2>Thought Archive</h2>
+
+    </div>
+
+    <div id="thoughtArchive" class="thought-archive"></div>
+
+  </section>
+
+</main>
+
+
+<!-- FOOTER -->
+
+<footer class="site-footer">
+
+  <a class="footer-brand" href="index.html">
+    PROLOGUE
+    <span>THE READING CLUB OF LBSITW</span>
+  </a>
+
+  <p>Made for readers, dreamers, and the beautifully curious.</p>
+
+  <div class="footer-links">
+    <a href="daily-thoughts.html">Daily Thoughts</a>
+    <a href="literary-calendar.html">Literary Calendar</a>
+    <a href="contact.html">Contact</a>
+    <a href="profile.html">My Profile</a>
+  </div>
+
+  <small>
+    © <span data-year></span> PROLOGUE · The Reading Club of LBSITW
+  </small>
+
+</footer>
+
+
+<!-- EXISTING PROJECT SCRIPTS -->
+
+<script src="script.js"></script>
+<script src="shared.js"></script>
+
+
+<!-- DAILY THOUGHTS FUNCTIONALITY -->
+
+<script>
+
+document.addEventListener("DOMContentLoaded", function () {
+
+  const thoughts = [
+    "There is no friend as loyal as a book.",
+    "Every new day is another page waiting to be written.",
+    "Small steps can lead to beautiful destinations.",
+    "Let your dreams be bigger than your fears.",
+    "A quiet mind can hear the sweetest thoughts.",
+    "Books are proof that magic can be found between pages.",
+    "Kindness makes the world a little brighter.",
+    "Believe in the beauty of beginning again.",
+    "Every story begins with a single word.",
+    "Give yourself time to grow.",
+    "A grateful heart finds beauty in ordinary days.",
+    "Read more, dream more, discover more.",
+    "Your journey is yours to write.",
+    "Sometimes silence holds the most beautiful answers.",
+    "Keep learning, keep growing, keep discovering.",
+    "The best stories are written one page at a time.",
+    "Let curiosity take you somewhere new.",
+    "There is beauty in becoming who you are.",
+    "A little progress each day adds up to wonderful things.",
+    "Make room for wonder in your everyday life.",
+    "Your ideas deserve the chance to become something real.",
+    "Every ending makes space for a new beginning.",
+    "Choose courage, even in the smallest moments.",
+    "You are allowed to grow at your own pace."
+  ];
+
+
+  const thoughtText = document.getElementById("thoughtText");
+  const thoughtAuthor = document.getElementById("thoughtAuthor");
+
+  const newButton = document.getElementById("newThought");
+  const saveButton = document.getElementById("saveThought");
+  const shareButton = document.getElementById("shareThought");
+
+  const savedContainer = document.getElementById("savedThoughts");
+  const archiveContainer = document.getElementById("thoughtArchive");
+
+  const status = document.getElementById("thoughtStatus");
+
+
+  let currentThought = "";
+  let previousThought = "";
+
+
+  // GET SAVED THOUGHTS
+
+  function getSavedThoughts() {
+
+    try {
+
+      const saved = JSON.parse(
+        localStorage.getItem("prologueSavedThoughts") || "[]"
+      );
+
+      return Array.isArray(saved) ? saved : [];
+
+    } catch (error) {
+
+      return [];
+
+    }
+
+  }
+
+
+  // STATUS MESSAGE
+
+  function showStatus(message) {
+
+    if (status) {
+      status.textContent = message;
+    }
+
+  }
+
+
+  // GENERATE NEW THOUGHT
+
+  function showNewThought() {
+
+    let nextThought;
+
+    do {
+
+      nextThought =
+        thoughts[Math.floor(Math.random() * thoughts.length)];
+
+    } while (
+      thoughts.length > 1 &&
+      nextThought === previousThought
+    );
+
+    previousThought = nextThought;
+    currentThought = nextThought;
+
+    thoughtText.textContent = nextThought;
+
+    thoughtAuthor.textContent = "— A literary thought";
+
+    showStatus("");
+
+  }
+
+
+  // SAVE THOUGHT
+
+  function saveCurrentThought() {
+
+    if (!currentThought) {
+
+      showStatus("Please generate a thought first.");
+
+      return;
+
+    }
+
+    const saved = getSavedThoughts();
+
+    if (saved.includes(currentThought)) {
+
+      showStatus("This thought is already in your collection.");
+
+      return;
+
+    }
+
+    saved.push(currentThought);
+
+    localStorage.setItem(
+      "prologueSavedThoughts",
+      JSON.stringify(saved)
+    );
+
+    renderSavedThoughts();
+
+    showStatus("♡ Your thought has been saved!");
+
+  }
+
+
+  // SHARE THOUGHT
+
+  async function shareThought(thought) {
+
+    if (!thought) return;
+
+    const shareText =
+      "A thought from PROLOGUE:\n\n“" +
+      thought +
+      "”";
+
+    if (navigator.share) {
+
+      try {
+
+        await navigator.share({
+          title: "PROLOGUE - Daily Thought",
+          text: shareText
+        });
+
+      } catch (error) {
+
+        if (error.name !== "AbortError") {
+          showStatus("Sharing is unavailable right now.");
+        }
+
+      }
+
+    } else {
+
+      try {
+
+        await navigator.clipboard.writeText(shareText);
+
+        showStatus("Thought copied! You can now share it.");
+
+      } catch (error) {
+
+        showStatus("Copy is unavailable in this browser.");
+
+      }
+
+    }
+
+  }
+
+
+  // REMOVE SAVED THOUGHT
+
+  function removeSavedThought(thought) {
+
+    const updated = getSavedThoughts().filter(
+      item => item !== thought
+    );
+
+    localStorage.setItem(
+      "prologueSavedThoughts",
+      JSON.stringify(updated)
+    );
+
+    renderSavedThoughts();
+
+    showStatus("Thought removed from your collection.");
+
+  }
+
+
+  // DISPLAY SAVED THOUGHTS
+
+  function renderSavedThoughts() {
+
+    const saved = getSavedThoughts();
+
+    savedContainer.replaceChildren();
+
+    if (saved.length === 0) {
+
+      const empty = document.createElement("p");
+
+      empty.className = "saved-empty";
+
+      empty.textContent =
+        "No saved thoughts yet. Save a thought you love! ♡";
+
+      savedContainer.appendChild(empty);
+
+      return;
+
+    }
+
+
+    saved.forEach(function (thought) {
+
+      const card = document.createElement("article");
+
+      card.className = "saved-thought-item";
+
+
+      const paragraph = document.createElement("p");
+
+      paragraph.textContent = "“" + thought + "”";
+
+
+      const actions = document.createElement("div");
+
+      actions.className = "saved-thought-actions";
+
+
+      const shareButton = document.createElement("button");
+
+      shareButton.className = "button button-light";
+
+      shareButton.type = "button";
+
+      shareButton.textContent = "Share ↗";
+
+      shareButton.addEventListener("click", function () {
+
+        shareThought(thought);
+
+      });
+
+
+      const removeButton = document.createElement("button");
+
+      removeButton.className = "button button-light";
+
+      removeButton.type = "button";
+
+      removeButton.textContent = "Remove";
+
+      removeButton.addEventListener("click", function () {
+
+        removeSavedThought(thought);
+
+      });
+
+
+      actions.append(shareButton, removeButton);
+
+      card.append(paragraph, actions);
+
+      savedContainer.appendChild(card);
+
+    });
+
+  }
+
+
+  // DISPLAY THOUGHT ARCHIVE
+
+  function renderArchive() {
+
+    archiveContainer.replaceChildren();
+
+    thoughts.forEach(function (thought) {
+
+      const card = document.createElement("article");
+
+      card.className = "archive-thought";
+
+
+      const paragraph = document.createElement("p");
+
+      paragraph.textContent = "“" + thought + "”";
+
+
+      const saveButton = document.createElement("button");
+
+      saveButton.type = "button";
+
+      saveButton.className = "button button-light";
+
+      saveButton.textContent = "♡ Save Thought";
+
+      saveButton.addEventListener("click", function () {
+
+        currentThought = thought;
+
+        saveCurrentThought();
+
+      });
+
+
+      card.append(paragraph, saveButton);
+
+      archiveContainer.appendChild(card);
+
+    });
+
+  }
+
+
+  // BUTTON EVENTS
+
+  newButton.addEventListener("click", showNewThought);
+
+  saveButton.addEventListener("click", saveCurrentThought);
+
+  shareButton.addEventListener("click", function () {
+
+    shareThought(currentThought);
+
+  });
+
+
+  // INITIAL DISPLAY
+
+  showNewThought();
+
+  renderSavedThoughts();
+
+  renderArchive();
+
+});
+
+</script>
+
+</body>
+</html>

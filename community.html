@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Community | PROLOGUE</title>
+
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="shared.css">
+
+  <style>
+    .community-page {
+      max-width: 1050px;
+      margin: auto;
+      padding: 40px 20px 70px;
+    }
+
+    .community-hero {
+      text-align: center;
+      padding: 45px 20px;
+      background: #f3e7d2;
+      color: #493426;
+      border-radius: 15px;
+      margin-bottom: 35px;
+    }
+
+    .community-hero h1 {
+      font-size: clamp(30px, 5vw, 44px);
+    }
+
+    .community-hero p {
+      line-height: 1.7;
+    }
+
+    .community-panel {
+      background: var(--cream, #fffaf1);
+      border: 1px solid #dfcfb8;
+      border-radius: 13px;
+      padding: 22px;
+      margin-bottom: 28px;
+    }
+
+    .community-panel h2 {
+      color: var(--ink, #493426);
+    }
+
+    .community-panel textarea,
+    .community-search,
+    .comment-input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 12px;
+      border: 1px solid #cbb99f;
+      border-radius: 8px;
+      font: inherit;
+      background: white;
+      color: #493426;
+      margin: 8px 0;
+    }
+
+    .community-panel textarea {
+      min-height: 95px;
+      resize: vertical;
+    }
+
+    .community-button {
+      background: #76503b;
+      color: white;
+      border: none;
+      border-radius: 7px;
+      padding: 10px 17px;
+      margin: 5px 5px 5px 0;
+      cursor: pointer;
+      font: inherit;
+    }
+
+    .community-button:hover {
+      background: #543522;
+    }
+
+    .community-post {
+      background: var(--cream, #fffaf1);
+      border: 1px solid #dfcfb8;
+      border-radius: 13px;
+      padding: 22px;
+      margin-bottom: 20px;
+    }
+
+    .community-post h3 {
+      color: var(--ink, #493426);
+      margin-bottom: 5px;
+    }
+
+    .post-author {
+      font-size: 13px;
+      color: #967657;
+    }
+
+    .post-content {
+      line-height: 1.7;
+      overflow-wrap: anywhere;
+    }
+
+    .post-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 15px;
+    }
+
+    .post-comments {
+      margin-top: 15px;
+      padding-top: 12px;
+      border-top: 1px solid #dfcfb8;
+    }
+
+    .comment-item {
+      padding: 8px 0;
+      border-bottom: 1px solid #eadfce;
+      overflow-wrap: anywhere;
+    }
+
+    .community-empty {
+      text-align: center;
+      padding: 20px;
+      display: none;
+    }
+
+    @media(max-width: 600px) {
+      .community-page {
+        padding: 25px 14px 45px;
+      }
+
+      .community-panel,
+      .community-post {
+        padding: 16px;
+      }
+    }
+  </style>
+</head>
+
+<body>
+
+<header class="site-header masthead-header">
+  <div class="masthead">
+    <a class="masthead-side masthead-institution" href="index.html" aria-label="LBSITW home">
+      <img src="assets/lbs-emblem.png" alt="LBSITW emblem" class="institution-logo" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
+      <span class="institution-fallback" aria-hidden="true">LBS<br><small>ITW</small></span>
+    </a>
+    <a class="masthead-title" href="index.html" aria-label="PROLOGUE home">
+      <span class="masthead-kicker">LBSITW PRESENTS</span>
+      <strong>PROLOGUE</strong>
+      <span class="masthead-subtitle"><i></i>THE READING CLUB<i></i></span>
+    </a>
+    <a class="masthead-side masthead-prologue" href="index.html" aria-label="PROLOGUE home">
+      <img src="assets/prologue-emblem-transparent.png" alt="PROLOGUE emblem" class="masthead-prologue-logo">
+    </a>
+  </div>
+  <button class="theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false" title="Change colour theme">☾</button>
+  <div class="nav-band">
+    <button class="menu-toggle" aria-label="Open navigation" aria-expanded="false" type="button">☰</button>
+    <nav class="main-nav" aria-label="Main navigation"><a href="index.html">Home</a><a href="about.html">About</a><a href="why-join.html">Why Join</a><div class="nav-dropdown"><div class="nav-dropdown-trigger"><a href="books.html">Explore Books</a><button class="nav-submenu-toggle" type="button" aria-label="Show Explore Books links" aria-expanded="false" aria-controls="booksSubmenu">▾</button></div><div class="nav-submenu" id="booksSubmenu" hidden><a href="books.html">Book Catalogue</a><a href="reading-lists.html">My Reading Lists</a></div></div><a href="prologue-weekly.html">Prologue Weekly</a><a href="events.html">Events</a><a href="dashboard.html">Dashboard</a><a href="join.html">Join Us</a><a href="login.html">Login</a><div class="nav-more"><button class="nav-more-toggle" type="button" aria-expanded="false" aria-controls="navMoreMenu">☰ More</button><div class="nav-menu-box" id="navMoreMenu" hidden><a href="daily-thoughts.html">Daily Thoughts</a><a href="ai-stories.html">AI Stories</a><a href="community.html" class="active" aria-current="page">Community</a><a href="writers-corner.html">Writers Corner</a><a href="literary-calendar.html">Literary Calendar</a><a href="gallery.html">Gallery</a><a href="contact.html">Contact</a><a href="profile.html">My Profile</a></div></div></nav>
+  </div></header>
+
+<main class="community-page">
+
+  <section class="community-hero">
+    <h1>PROLOGUE Community</h1>
+    <p>
+      A space for readers, writers and dreamers to share ideas,
+      discuss books and celebrate the joy of reading.
+    </p>
+  </section>
+
+  <section class="community-panel">
+    <h2>Share Your Thoughts</h2>
+
+    <form id="postForm">
+      <textarea id="postInput"
+        placeholder="What would you like to share with the community?"
+        required maxlength="1000"></textarea>
+
+      <button class="community-button" type="submit">
+        Publish Post
+      </button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Community Discussions</h2>
+
+    <input
+      type="search"
+      id="communitySearch"
+      class="community-search"
+      placeholder="Search community posts..."
+      aria-label="Search community posts"
+    >
+
+    <div id="communityPosts" aria-live="polite">
+
+      <article class="community-post" data-id="sample1">
+        <h3>Why do you love reading?</h3>
+        <p class="post-author">Posted by PROLOGUE Reader</p>
+        <p class="post-content">
+          Every book gives us an opportunity to explore a new world.
+          What makes reading special for you?
+        </p>
+        <div class="post-actions">
+          <button class="community-button like-button" type="button">♡ Like <span>0</span></button>
+          <button class="community-button bookmark-button" type="button">☆ Bookmark</button>
+          <button class="community-button comment-toggle" type="button">Comments</button>
+        </div>
+        <div class="post-comments"></div>
+        <form class="comment-form">
+          <input class="comment-input" placeholder="Write a comment..." maxlength="300" required>
+          <button class="community-button" type="submit">Comment</button>
+        </form>
+      </article>
+
+      <article class="community-post" data-id="sample2">
+        <h3>Recommend a book!</h3>
+        <p class="post-author">Posted by PROLOGUE Reader</p>
+        <p class="post-content">
+          Which book would you recommend to someone who wants
+          to start reading? Share your favourite!
+        </p>
+        <div class="post-actions">
+          <button class="community-button like-button" type="button">♡ Like <span>0</span></button>
+          <button class="community-button bookmark-button" type="button">☆ Bookmark</button>
+          <button class="community-button comment-toggle" type="button">Comments</button>
+        </div>
+        <div class="post-comments"></div>
+        <form class="comment-form">
+          <input class="comment-input" placeholder="Write a comment..." maxlength="300" required>
+          <button class="community-button" type="submit">Comment</button>
+        </form>
+      </article>
+
+    </div>
+
+    <p class="community-empty" id="communityEmpty">
+      No matching posts found.
+    </p>
+  </section>
+
+</main>
+
+<script>
+(function () {
+  const form = document.getElementById("postForm");
+  const input = document.getElementById("postInput");
+  const posts = document.getElementById("communityPosts");
+  const search = document.getElementById("communitySearch");
+  const empty = document.getElementById("communityEmpty");
+
+  function createPost(content) {
+    const article = document.createElement("article");
+    article.className = "community-post";
+    article.dataset.id = "post-" + Date.now();
+
+    const title = document.createElement("h3");
+    title.textContent = "Community Post";
+
+    const author = document.createElement("p");
+    author.className = "post-author";
+    author.textContent = "Posted by You";
+
+    const message = document.createElement("p");
+    message.className = "post-content";
+    message.textContent = content;
+
+    const actions = document.createElement("div");
+    actions.className = "post-actions";
+
+    const like = document.createElement("button");
+    like.type = "button";
+    like.className = "community-button like-button";
+    like.innerHTML = '♡ Like <span>0</span>';
+
+    const bookmark = document.createElement("button");
+    bookmark.type = "button";
+    bookmark.className = "community-button bookmark-button";
+    bookmark.textContent = "☆ Bookmark";
+
+    const commentToggle = document.createElement("button");
+    commentToggle.type = "button";
+    commentToggle.className = "community-button comment-toggle";
+    commentToggle.textContent = "Comments";
+
+    actions.append(like, bookmark, commentToggle);
+
+    const comments = document.createElement("div");
+    comments.className = "post-comments";
+
+    const commentForm = document.createElement("form");
+    commentForm.className = "comment-form";
+
+    const commentInput = document.createElement("input");
+    commentInput.className = "comment-input";
+    commentInput.placeholder = "Write a comment...";
+    commentInput.maxLength = 300;
+    commentInput.required = true;
+
+    const commentButton = document.createElement("button");
+    commentButton.type = "submit";
+    commentButton.className = "community-button";
+    commentButton.textContent = "Comment";
+
+    commentForm.append(commentInput, commentButton);
+    article.append(title, author, message, actions, comments, commentForm);
+
+    return article;
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+
+    const content = input.value.trim();
+    if (!content) return;
+
+    posts.prepend(createPost(content));
+    input.value = "";
+    filterPosts();
+  });
+
+  posts.addEventListener("click", function (event) {
+    const button = event.target.closest("button");
+    if (!button) return;
+
+    const post = button.closest(".community-post");
+
+    if (button.classList.contains("like-button")) {
+      const count = button.querySelector("span");
+      const liked = button.dataset.liked === "true";
+
+      button.dataset.liked = String(!liked);
+      count.textContent = Number(count.textContent) + (liked ? -1 : 1);
+      button.firstChild.textContent = liked ? "♡ Like " : "♥ Liked ";
+    }
+
+    if (button.classList.contains("bookmark-button")) {
+      const saved = button.dataset.saved === "true";
+      button.dataset.saved = String(!saved);
+      button.textContent = saved ? "☆ Bookmark" : "★ Bookmarked";
+    }
+
+    if (button.classList.contains("comment-toggle")) {
+      const form = post.querySelector(".comment-form");
+      form.style.display = form.style.display === "none" ? "block" : "none";
+    }
+  });
+
+  posts.addEventListener("submit", function (event) {
+    if (!event.target.classList.contains("comment-form")) return;
+
+    event.preventDefault();
+
+    const commentInput = event.target.querySelector(".comment-input");
+    const content = commentInput.value.trim();
+    if (!content) return;
+
+    const comment = document.createElement("p");
+    comment.className = "comment-item";
+    comment.textContent = "You: " + content;
+
+    event.target.parentElement.querySelector(".post-comments").append(comment);
+    commentInput.value = "";
+  });
+
+  function filterPosts() {
+    const query = search.value.toLowerCase();
+    let count = 0;
+
+    posts.querySelectorAll(".community-post").forEach(function (post) {
+      const matches = post.textContent.toLowerCase().includes(query);
+      post.style.display = matches ? "block" : "none";
+      if (matches) count++;
+    });
+
+    empty.style.display = count ? "none" : "block";
+  }
+
+  search.addEventListener("input", filterPosts);
+})();
+</script>
+
+<script src="shared.js"></script>
+
+  <script src="script.js"></script>
+</body>
+</html>

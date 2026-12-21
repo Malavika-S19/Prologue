@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Stories | PROLOGUE</title>
+
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="shared.css">
+
+  <style>
+    .ai-stories-page {
+      max-width: 1150px;
+      margin: auto;
+      padding: 45px 22px 70px;
+    }
+
+    .ai-hero {
+      text-align: center;
+      padding: 45px 20px;
+      background: #f3e7d2;
+      border-radius: 16px;
+      color: #493426;
+      margin-bottom: 35px;
+    }
+
+    .ai-hero h1 {
+      font-size: clamp(30px, 5vw, 46px);
+      margin-bottom: 12px;
+    }
+
+    .ai-hero p {
+      max-width: 650px;
+      margin: auto;
+      line-height: 1.7;
+    }
+
+    .ai-generator {
+      background: var(--cream, #fffaf1);
+      border: 1px solid #dfcfb8;
+      border-radius: 14px;
+      padding: 25px;
+      margin-bottom: 45px;
+    }
+
+    .ai-generator h2,
+    .ai-section-title {
+      color: var(--ink, #493426);
+    }
+
+    .ai-generator label {
+      display: block;
+      margin: 17px 0 7px;
+      font-weight: 600;
+    }
+
+    .ai-generator textarea,
+    .ai-generator select,
+    .ai-search {
+      width: 100%;
+      padding: 12px;
+      border: 1px solid #cbb99f;
+      border-radius: 8px;
+      font: inherit;
+      background: white;
+      color: #493426;
+      box-sizing: border-box;
+    }
+
+    .ai-generator textarea {
+      min-height: 105px;
+      resize: vertical;
+    }
+
+    .ai-button {
+      background: #76503b;
+      color: white;
+      border: none;
+      border-radius: 8px;
+      padding: 12px 20px;
+      margin-top: 18px;
+      cursor: pointer;
+      font: inherit;
+    }
+
+    .ai-button:hover {
+      background: #543522;
+    }
+
+    .ai-result {
+      display: none;
+      margin-top: 22px;
+      padding: 20px;
+      border-radius: 10px;
+      background: #f3e7d2;
+      color: #493426;
+      line-height: 1.8;
+    }
+
+    .ai-search-area {
+      display: flex;
+      gap: 12px;
+      margin: 20px 0;
+    }
+
+    .ai-story-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 22px;
+    }
+
+    .ai-story-card {
+      background: var(--cream, #fffaf1);
+      border: 1px solid #dfcfb8;
+      border-radius: 13px;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .ai-story-card h3 {
+      color: var(--ink, #493426);
+      margin: 0;
+    }
+
+    .ai-story-card p {
+      line-height: 1.6;
+    }
+
+    .ai-genre {
+      color: #926c48;
+      font-size: 12px;
+      font-weight: bold;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+
+    .ai-story-card .ai-button {
+      align-self: flex-start;
+      margin-top: auto;
+    }
+
+    .ai-story-preview {
+      display: none;
+      margin-top: 30px;
+      padding: 25px;
+      border: 1px solid #dfcfb8;
+      border-radius: 12px;
+      background: var(--cream, #fffaf1);
+      color: var(--ink, #493426);
+      line-height: 1.8;
+    }
+
+    .ai-story-preview h2 {
+      color: var(--ink, #493426);
+    }
+
+    .ai-empty {
+      display: none;
+      text-align: center;
+      padding: 25px;
+    }
+
+    @media (max-width: 600px) {
+      .ai-stories-page {
+        padding: 25px 14px 45px;
+      }
+
+      .ai-search-area {
+        flex-direction: column;
+      }
+
+      .ai-generator {
+        padding: 18px;
+      }
+    }
+  </style>
+</head>
+
+<body>
+
+  <header class="site-header masthead-header">
+  <div class="masthead">
+    <a class="masthead-side masthead-institution" href="index.html" aria-label="LBSITW home">
+      <img src="assets/lbs-emblem.png" alt="LBSITW emblem" class="institution-logo" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
+      <span class="institution-fallback" aria-hidden="true">LBS<br><small>ITW</small></span>
+    </a>
+    <a class="masthead-title" href="index.html" aria-label="PROLOGUE home">
+      <span class="masthead-kicker">LBSITW PRESENTS</span>
+      <strong>PROLOGUE</strong>
+      <span class="masthead-subtitle"><i></i>THE READING CLUB<i></i></span>
+    </a>
+    <a class="masthead-side masthead-prologue" href="index.html" aria-label="PROLOGUE home">
+      <img src="assets/prologue-emblem-transparent.png" alt="PROLOGUE emblem" class="masthead-prologue-logo">
+    </a>
+  </div>
+  <button class="theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false" title="Change colour theme">☾</button>
+  <div class="nav-band">
+    <button class="menu-toggle" aria-label="Open navigation" aria-expanded="false" type="button">☰</button>
+    <nav class="main-nav" aria-label="Main navigation"><a href="index.html">Home</a><a href="about.html">About</a><a href="why-join.html">Why Join</a><div class="nav-dropdown"><div class="nav-dropdown-trigger"><a href="books.html">Explore Books</a><button class="nav-submenu-toggle" type="button" aria-label="Show Explore Books links" aria-expanded="false" aria-controls="booksSubmenu">▾</button></div><div class="nav-submenu" id="booksSubmenu" hidden><a href="books.html">Book Catalogue</a><a href="reading-lists.html">My Reading Lists</a></div></div><a href="prologue-weekly.html">Prologue Weekly</a><a href="events.html">Events</a><a href="dashboard.html">Dashboard</a><a href="join.html">Join Us</a><a href="login.html">Login</a><div class="nav-more"><button class="nav-more-toggle" type="button" aria-expanded="false" aria-controls="navMoreMenu">☰ More</button><div class="nav-menu-box" id="navMoreMenu" hidden><a href="daily-thoughts.html">Daily Thoughts</a><a href="ai-stories.html" class="active" aria-current="page">AI Stories</a><a href="community.html">Community</a><a href="writers-corner.html">Writers Corner</a><a href="literary-calendar.html">Literary Calendar</a><a href="gallery.html">Gallery</a><a href="contact.html">Contact</a><a href="profile.html">My Profile</a></div></div></nav>
+  </div></header>
+
+  <main class="ai-stories-page">
+
+    <section class="ai-hero">
+      <h1>Stories Beyond Imagination</h1>
+      <p>
+        Discover creative stories, explore new ideas and experience
+        the magic of storytelling with PROLOGUE.
+      </p>
+    </section>
+
+    <section class="ai-generator">
+      <h2>Create Your Story</h2>
+      <p>Give your imagination a starting point.</p>
+
+      <label for="storyPrompt">Your Story Idea</label>
+      <textarea id="storyPrompt"
+        placeholder="Example: A student discovers a mysterious old book..."></textarea>
+
+      <label for="storyGenre">Choose a Genre</label>
+      <select id="storyGenre">
+        <option value="Fantasy">Fantasy</option>
+        <option value="Mystery">Mystery</option>
+        <option value="Adventure">Adventure</option>
+        <option value="Science Fiction">Science Fiction</option>
+        <option value="Inspirational">Inspirational</option>
+      </select>
+
+      <button class="ai-button" id="generateStory">
+        Create Story Preview
+      </button>
+
+      <div class="ai-result" id="generatedResult" aria-live="polite"></div>
+      <p>Note: This is a frontend demonstration. AI story generation will be connected to the backend.</p>
+    </section>
+
+    <section>
+      <h2 class="ai-section-title">Explore Stories</h2>
+
+      <div class="ai-search-area">
+        <input
+          class="ai-search"
+          type="search"
+          id="storySearch"
+          placeholder="Search stories..."
+          aria-label="Search stories"
+        >
+
+        <select class="ai-search" id="storyFilter" aria-label="Filter stories by genre">
+          <option value="all">All Genres</option>
+          <option value="Fantasy">Fantasy</option>
+          <option value="Mystery">Mystery</option>
+          <option value="Adventure">Adventure</option>
+          <option value="Inspirational">Inspirational</option>
+        </select>
+      </div>
+
+      <div class="ai-story-grid" id="storyGrid">
+
+        <article class="ai-story-card" data-genre="Fantasy">
+          <span class="ai-genre">Fantasy</span>
+          <h3>The Forgotten Kingdom</h3>
+          <p>A young traveller discovers a hidden kingdom beyond an ancient forest.</p>
+          <button class="ai-button read-story"
+            data-title="The Forgotten Kingdom"
+            data-story="Beyond an ancient forest stood a forgotten kingdom. One day, a young traveller discovered a mysterious map that revealed a path to its gates. What awaited beyond them was a world filled with wonder, courage and unexpected friendships.">
+            Read Story
+          </button>
+        </article>
+
+        <article class="ai-story-card" data-genre="Mystery">
+          <span class="ai-genre">Mystery</span>
+          <h3>The Last Letter</h3>
+          <p>An unexpected letter leads a student towards a fascinating mystery.</p>
+          <button class="ai-button read-story"
+            data-title="The Last Letter"
+            data-story="Inside an old library, a student discovered a letter hidden between two dusty books. It contained a message from someone who had visited the library many years ago. Curious about its meaning, the student began searching for the truth.">
+            Read Story
+          </button>
+        </article>
+
+        <article class="ai-story-card" data-genre="Adventure">
+          <span class="ai-genre">Adventure</span>
+          <h3>Journey to the Stars</h3>
+          <p>A group of young explorers imagine a journey beyond Earth.</p>
+          <button class="ai-button read-story"
+            data-title="Journey to the Stars"
+            data-story="A group of curious students spent years learning about the universe. Together, they imagined a journey across distant stars, discovering new worlds and learning that teamwork and curiosity could take their dreams further than they expected.">
+            Read Story
+          </button>
+        </article>
+
+        <article class="ai-story-card" data-genre="Inspirational">
+          <span class="ai-genre">Inspirational</span>
+          <h3>The Power of Dreams</h3>
+          <p>A student learns that small steps can lead to meaningful achievements.</p>
+          <button class="ai-button read-story"
+            data-title="The Power of Dreams"
+            data-story="A student had a dream that seemed impossible at first. Instead of giving up, the student began with small steps, learning something new every day. Slowly, those small efforts became the foundation of a meaningful achievement.">
+            Read Story
+          </button>
+        </article>
+
+      </div>
+
+      <p class="ai-empty" id="storyEmpty">No stories found.</p>
+    </section>
+
+    <section class="ai-story-preview" id="storyPreview" aria-live="polite">
+      <h2 id="previewTitle"></h2>
+      <p id="previewContent"></p>
+      <button class="ai-button" id="closePreview">Close Story</button>
+    </section>
+
+  </main>
+
+  <script>
+    const search = document.getElementById("storySearch");
+    const filter = document.getElementById("storyFilter");
+    const cards = document.querySelectorAll(".ai-story-card");
+    const empty = document.getElementById("storyEmpty");
+
+    function filterStories() {
+      const query = search.value.toLowerCase();
+      const genre = filter.value;
+      let count = 0;
+
+      cards.forEach(function(card) {
+        const matchesText = card.textContent.toLowerCase().includes(query);
+        const matchesGenre = genre === "all" || card.dataset.genre === genre;
+
+        card.style.display = matchesText && matchesGenre ? "flex" : "none";
+
+        if (matchesText && matchesGenre) count++;
+      });
+
+      empty.style.display = count ? "none" : "block";
+    }
+
+    search.addEventListener("input", filterStories);
+    filter.addEventListener("change", filterStories);
+
+    document.querySelectorAll(".read-story").forEach(function(button) {
+      button.addEventListener("click", function() {
+        document.getElementById("previewTitle").textContent = button.dataset.title;
+        document.getElementById("previewContent").textContent = button.dataset.story;
+
+        const preview = document.getElementById("storyPreview");
+        preview.style.display = "block";
+        preview.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+
+    document.getElementById("closePreview").addEventListener("click", function() {
+      document.getElementById("storyPreview").style.display = "none";
+    });
+
+    document.getElementById("generateStory").addEventListener("click", function() {
+      const prompt = document.getElementById("storyPrompt").value.trim();
+      const genre = document.getElementById("storyGenre").value;
+      const result = document.getElementById("generatedResult");
+
+      if (!prompt) {
+        alert("Please enter a story idea first.");
+        return;
+      }
+
+      result.textContent =
+        "Your " + genre + " story idea: " + prompt +
+        " This idea is ready to be developed using the AI story service.";
+      result.style.display = "block";
+    });
+  </script>
+
+  <script src="script.js"></script>
+  <script src="shared.js"></script>
+</body>
+</html>
