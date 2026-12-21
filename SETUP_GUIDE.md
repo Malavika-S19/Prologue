@@ -6,13 +6,38 @@ This pack preserves the existing multi-page website and adds common module owner
 Make a backup of the folder before replacing anything. Work from this extracted project folder. Existing original pages, CSS, book data and assets are retained.
 
 ## 2. Database setup (MySQL Workbench)
-1. Open MySQL Workbench and connect to your local MySQL server.
-2. Open `database/prologue_db.sql` (File → Open SQL Script).
-3. Click the lightning bolt Execute button.
-4. Refresh Schemas. You should see ONE database named `prologue_db`.
-5. Tables created for common module owner: `roles`, `users`, `profiles`, `daily_thoughts`, `thought_favorites`, `literary_events`, `contact_messages`.
 
-Do not create separate databases for Krishna or Renjitha. Their tables should be added to this same database by running additional CREATE TABLE scripts with agreed foreign keys to `users.id`. Coordinate table names before merging.
+Use one shared database named `prologue_db`.
+
+For a fresh local database, execute these scripts in order:
+
+1. `database/prologue_db.sql`
+2. `database/auth_sessions.sql`
+3. `database/profile_settings.sql`
+4. `database/session_settings.sql`
+5. `database/account_verification.sql`
+6. `database/account_deletion.sql`
+7. `database/audit_privacy.sql`
+8. `database/media_cleanup.sql`
+9. `database/ai_stories.sql`
+10. `database/ai_usage.sql`
+11. `database/story_library.sql`
+12. `database/story_publishing.sql`
+13. `database/story_reading_precision.sql`
+14. `database/story_publication_reading.sql`
+
+Select `prologue_db` before executing migrations that do not specify a database.
+
+For an existing database, back it up first and apply only the outstanding migrations.
+
+The common backend schema through Module 3E.4 contains 36 tables, before additional teammate modules.
+
+All modules must reference the shared `users.id` identity. Do not create duplicate user or role tables.
+
+Keep database credentials and backups private. Never commit them to GitHub.
+
+Permanent account deletion must remain disabled until the expanded schema has completed its privacy and deletion review.
+
 
 ## 3. Backend setup
 1. Install Node.js LTS and MySQL Server.

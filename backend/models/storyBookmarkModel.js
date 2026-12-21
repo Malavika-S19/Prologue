@@ -70,7 +70,13 @@ async function addBookmark(userId, storyId) {
 
     return transaction(async connection => {
         await lockUser(connection, userId);
-        await checkStory(connection, userId, storyId);
+        const {
+            checkLibraryStoryAccess
+        } = require("./storyLibraryAccessModel");
+
+        await checkLibraryStoryAccess(
+            connection, userId, storyId
+        );
 
         const [rows] = await connection.execute(`
             SELECT CAST(id AS CHAR) AS bookmarkId
@@ -140,21 +146,40 @@ async function listBookmarks(userId, page = 1) {
         SELECT
             CAST(b.id AS CHAR) AS bookmarkId,
             CAST(s.id AS CHAR) AS storyId,
-            s.title,
-            s.description,
-            s.story_type AS storyType,
-            s.language,
-            s.story_length AS length,
+            CASE WHEN s.user_id = b.user_id
+                THEN s.title ELSE pd.title END AS title,
+            CASE WHEN s.user_id = b.user_id
+                THEN s.description ELSE pd.description END AS description,
+            CASE WHEN s.user_id = b.user_id
+                THEN s.story_type ELSE pd.story_type END AS storyType,
+            CASE WHEN s.user_id = b.user_id
+                THEN s.language ELSE pd.language END AS language,
+            CASE WHEN s.user_id = b.user_id
+                THEN s.story_length ELSE pd.story_length END AS length,
             b.created_at AS savedAt
         FROM story_bookmarks b
         JOIN ai_stories s ON s.id = b.story_id
+        JOIN users author
+          ON author.id = s.user_id
+        LEFT JOIN story_publications pub
+          ON pub.story_id = s.id
+         AND pub.status = 'published'
+        LEFT JOIN story_publication_details pd
+          ON pd.publication_id = pub.id
         WHERE b.user_id = ?
-          AND s.user_id = ?
+          AND (
+        s.user_id = b.user_id
+        OR (
+            s.visibility = 'public'
+            AND author.status = 'active'
+            AND author.email_verified_at IS NOT NULL
+            AND pd.publication_id IS NOT NULL
+        )
+    )
           AND s.status = 'active'
         ORDER BY b.created_at DESC, b.id DESC
         LIMIT ? OFFSET ?
     `, [
-        userId,
         userId,
         pageSize + 1,
         (page - 1) * pageSize

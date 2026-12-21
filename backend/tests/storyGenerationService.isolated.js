@@ -697,6 +697,14 @@ test("disabled generation creates no database records", async () => {
 test.after(async () => {
     try {
         if (safeConnection) {
+            const {
+                cleanupPublicationFixtures
+            } = require("./publicationFixtureCleanup");
+
+            await cleanupPublicationFixtures(
+                pool, fixtures
+            );
+
             for (const fixture of fixtures) {
                 const connection = await pool.getConnection();
 
@@ -3590,5 +3598,1641 @@ test("Review HTTP integration: rejects invalid filters", async () => {
     );
 
     assert.equal(result.status, 400);
+});
+
+const publicationTestModel =
+    require("../models/storyPublicationModel");
+
+const publicationTestModeration =
+    require("../models/storyModerationModel");
+
+const publicationTestBranch =
+    require("../models/storyReaderBranchModel");
+
+async function createPublicationAdmin() {
+    const userId = await createUser();
+
+    await pool.execute(`
+        UPDATE users
+        SET role_id = (
+            SELECT id FROM roles
+            WHERE name = 'admin'
+        )
+        WHERE id = ?
+    `, [userId]);
+
+    return userId;
+}
+
+async function createPublicationFixture() {
+    const fixture = await createInteractiveFixture();
+
+    const publication =
+        await publicationTestModel.submitPublication(
+            fixture.userId,
+            fixture.storyId,
+            {
+                allowReaderBranching: true,
+                allowContributions: true
+            }
+        );
+
+    return {
+        ...fixture,
+        ...publication
+    };
+}
+
+async function approvePublicationFixture(fixture) {
+    const adminId = await createPublicationAdmin();
+
+    await publicationTestModeration.moderatePublication(
+        adminId,
+        fixture.publicationId,
+        {
+            action: "approve",
+            reason: "Temporary integration test approval"
+        }
+    );
+
+    return adminId;
+}
+
+test("Publication: submission creates pending snapshot", async () => {
+    const fixture = await createPublicationFixture();
+
+    assert.equal(fixture.status, "pending_review");
+    assert.equal(fixture.versionNumber, 1);
+    assert.equal(fixture.chapterCount, 1);
+    assert.equal(fixture.choiceCount, 3);
+    assert.ok(fixture.rootSnapshotId);
+});
+
+test("Publication: duplicate pending submission blocked", async () => {
+    const fixture = await createPublicationFixture();
+
+    await assert.rejects(
+        publicationTestModel.submitPublication(
+            fixture.userId,
+            fixture.storyId,
+            {}
+        ),
+        { code: "PUBLICATION_ALREADY_PENDING" }
+    );
+});
+
+test("Publication: non-owner cannot submit story", async () => {
+    const fixture = await createInteractiveFixture();
+    const otherUser = await createUser();
+
+    await assert.rejects(
+        publicationTestModel.submitPublication(
+            otherUser,
+            fixture.storyId,
+            {}
+        ),
+        { code: "LIBRARY_STORY_NOT_FOUND" }
+    );
+});
+
+test("Publication: author can withdraw pending version", async () => {
+    const fixture = await createPublicationFixture();
+
+    const result =
+        await publicationTestModel.withdrawPublication(
+            fixture.userId,
+            fixture.storyId,
+            fixture.publicationId
+        );
+
+    assert.equal(result.status, "withdrawn");
+});
+
+test("Publication: admin approval makes story public", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const [rows] = await pool.execute(`
+        SELECT p.status, s.visibility
+        FROM story_publications p
+        JOIN ai_stories s ON s.id = p.story_id
+        WHERE p.id = ?
+    `, [fixture.publicationId]);
+
+    assert.equal(rows[0].status, "published");
+    assert.equal(rows[0].visibility, "public");
+});
+
+test("Publication: admin can reject submission", async () => {
+    const fixture = await createPublicationFixture();
+    const adminId = await createPublicationAdmin();
+
+    await publicationTestModeration.moderatePublication(
+        adminId,
+        fixture.publicationId,
+        {
+            action: "reject",
+            reason: "Temporary rejection test"
+        }
+    );
+
+    const [rows] = await pool.execute(`
+        SELECT status
+        FROM story_publications
+        WHERE id = ?
+    `, [fixture.publicationId]);
+
+    assert.equal(rows[0].status, "rejected");
+});
+
+test("Publication: ordinary user cannot approve", async () => {
+    const fixture = await createPublicationFixture();
+    const readerId = await createUser();
+
+    await assert.rejects(
+        publicationTestModeration.moderatePublication(
+            readerId,
+            fixture.publicationId,
+            {
+                action: "approve",
+                reason: "Unauthorized test"
+            }
+        ),
+        { code: "PUBLICATION_MODERATION_FORBIDDEN" }
+    );
+});
+
+test("Publication: admin cannot approve own story", async () => {
+    const fixture = await createPublicationFixture();
+
+    await pool.execute(`
+        UPDATE users
+        SET role_id = (
+            SELECT id FROM roles
+            WHERE name = 'admin'
+        )
+        WHERE id = ?
+    `, [fixture.userId]);
+
+    await assert.rejects(
+        publicationTestModeration.moderatePublication(
+            fixture.userId,
+            fixture.publicationId,
+            {
+                action: "approve",
+                reason: "Self moderation test"
+            }
+        ),
+        { code: "PUBLICATION_SELF_MODERATION" }
+    );
+});
+
+test("Publication: newer approval supersedes previous version", async () => {
+    const fixture = await createPublicationFixture();
+    const adminId = await approvePublicationFixture(fixture);
+
+    const second =
+        await publicationTestModel.submitPublication(
+            fixture.userId,
+            fixture.storyId,
+            {}
+        );
+
+    assert.equal(second.versionNumber, 2);
+
+    await publicationTestModeration.moderatePublication(
+        adminId,
+        second.publicationId,
+        {
+            action: "approve",
+            reason: "Second version approval"
+        }
+    );
+
+    const [rows] = await pool.execute(`
+        SELECT status
+        FROM story_publications
+        WHERE story_id = ?
+        ORDER BY version_number
+    `, [fixture.storyId]);
+
+    assert.deepEqual(
+        rows.map(row => row.status),
+        ["superseded", "published"]
+    );
+});
+
+test("Publication: unpublish also withdraws pending version", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    await publicationTestModel.submitPublication(
+        fixture.userId,
+        fixture.storyId,
+        {}
+    );
+
+    const result =
+        await publicationTestModel.unpublishStory(
+            fixture.userId,
+            fixture.storyId
+        );
+
+    assert.equal(result.visibility, "private");
+
+    const [rows] = await pool.execute(`
+        SELECT status
+        FROM story_publications
+        WHERE story_id = ?
+        ORDER BY version_number
+    `, [fixture.storyId]);
+
+    assert.deepEqual(
+        rows.map(row => row.status),
+        ["unpublished", "withdrawn"]
+    );
+});
+
+test("Publication: reader branch is private and free", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const readerId = await createUser();
+
+    const branch =
+        await publicationTestBranch.createReaderBranch(
+            readerId,
+            fixture.publicationId,
+            fixture.rootSnapshotId
+        );
+
+    assert.equal(branch.visibility, "private");
+    assert.equal(branch.chargedCredits, 0);
+    assert.equal(branch.copiedChapterCount, 1);
+    assert.equal(branch.copiedChoiceCount, 3);
+    assert.notEqual(branch.storyId, fixture.storyId);
+    assert.equal((await getUsage(readerId)).length, 0);
+});
+
+test("Publication: copied reader branch cannot be published", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const readerId = await createUser();
+
+    const branch =
+        await publicationTestBranch.createReaderBranch(
+            readerId,
+            fixture.publicationId,
+            fixture.rootSnapshotId
+        );
+
+    await assert.rejects(
+        publicationTestModel.submitPublication(
+            readerId,
+            branch.storyId,
+            {}
+        ),
+        { code: "BRANCH_PUBLICATION_FORBIDDEN" }
+    );
+});
+
+
+const publicationPublicQueries =
+    require("../models/storyPublicQueryModel");
+
+const publicationReading =
+    require("../models/storyPublicReadingModel");
+
+const publicationReadingQueries =
+    require("../models/storyPublicReadingQueryModel");
+
+test("Public discovery: pending story is inaccessible", async () => {
+    const fixture = await createPublicationFixture();
+
+    await assert.rejects(
+        publicationPublicQueries.getPublicStory(
+            fixture.storyId
+        ),
+        { code: "PUBLICATION_NOT_FOUND" }
+    );
+});
+
+test("Public discovery: approved story is accessible", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const story =
+        await publicationPublicQueries.getPublicStory(
+            fixture.storyId
+        );
+
+    assert.equal(
+        story.publicationId,
+        fixture.publicationId
+    );
+});
+
+test("Public discovery: approved chapter includes choices", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const chapter =
+        await publicationPublicQueries.getPublicChapter(
+            fixture.publicationId,
+            fixture.rootSnapshotId
+        );
+
+    assert.equal(
+        chapter.snapshotId,
+        fixture.rootSnapshotId
+    );
+
+    assert.equal(chapter.choices.length, 3);
+});
+
+test("Public discovery: snapshot remains unchanged after live edit", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const before =
+        await publicationPublicQueries.getPublicChapter(
+            fixture.publicationId,
+            fixture.rootSnapshotId
+        );
+
+    await pool.execute(`
+        UPDATE story_chapters
+        SET content = ?
+        WHERE id = ?
+          AND story_id = ?
+    `, [
+        "Temporary private draft modification.",
+        fixture.chapterId,
+        fixture.storyId
+    ]);
+
+    const after =
+        await publicationPublicQueries.getPublicChapter(
+            fixture.publicationId,
+            fixture.rootSnapshotId
+        );
+
+    assert.equal(after.content, before.content);
+});
+
+test("Public discovery: hidden story is inaccessible", async () => {
+    const fixture = await createPublicationFixture();
+
+    const adminId =
+        await approvePublicationFixture(fixture);
+
+    await publicationTestModeration.moderatePublication(
+        adminId,
+        fixture.publicationId,
+        {
+            action: "hide",
+            reason: "Temporary visibility test"
+        }
+    );
+
+    await assert.rejects(
+        publicationPublicQueries.getPublicStory(
+            fixture.storyId
+        ),
+        { code: "PUBLICATION_NOT_FOUND" }
+    );
+});
+
+test("Public discovery: restored story is accessible", async () => {
+    const fixture = await createPublicationFixture();
+
+    const adminId =
+        await approvePublicationFixture(fixture);
+
+    await publicationTestModeration.moderatePublication(
+        adminId,
+        fixture.publicationId,
+        {
+            action: "hide",
+            reason: "Temporary hide test"
+        }
+    );
+
+    await publicationTestModeration.moderatePublication(
+        adminId,
+        fixture.publicationId,
+        {
+            action: "restore",
+            reason: "Temporary restore test"
+        }
+    );
+
+    const story =
+        await publicationPublicQueries.getPublicStory(
+            fixture.storyId
+        );
+
+    assert.equal(
+        story.publicationId,
+        fixture.publicationId
+    );
+});
+
+test("Public reading: reader can start approved chapter", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const readerId = await createUser();
+
+    const session =
+        await publicationReading.startPublicReading({
+            userId: readerId,
+            publicationId: fixture.publicationId,
+            snapshotId: fixture.rootSnapshotId
+        });
+
+    assert.ok(session.sessionId);
+    assert.equal(Number(session.readingPosition), 0);
+    assert.equal((await getUsage(readerId)).length, 0);
+});
+
+test("Public reading: progress and resume position saved", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const readerId = await createUser();
+
+    const session =
+        await publicationReading.startPublicReading({
+            userId: readerId,
+            publicationId: fixture.publicationId,
+            snapshotId: fixture.rootSnapshotId
+        });
+
+    await publicationReading.savePublicReading({
+        userId: readerId,
+        sessionId: session.sessionId,
+        position: 65.5
+    });
+
+    const resume =
+        await publicationReadingQueries.getPublicResumePosition(
+            readerId,
+            fixture.publicationId
+        );
+
+    assert.equal(
+        Number(resume.readingPosition),
+        65.5
+    );
+});
+
+test("Public reading: another user cannot update session", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const readerId = await createUser();
+    const otherUser = await createUser();
+
+    const session =
+        await publicationReading.startPublicReading({
+            userId: readerId,
+            publicationId: fixture.publicationId,
+            snapshotId: fixture.rootSnapshotId
+        });
+
+    await assert.rejects(
+        publicationReading.savePublicReading({
+            userId: otherUser,
+            sessionId: session.sessionId,
+            position: 90
+        }),
+        { code: "PUBLIC_READING_SESSION_NOT_FOUND" }
+    );
+});
+
+test("Public reading: finished session cannot be modified", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const readerId = await createUser();
+
+    const session =
+        await publicationReading.startPublicReading({
+            userId: readerId,
+            publicationId: fixture.publicationId,
+            snapshotId: fixture.rootSnapshotId
+        });
+
+    const finished =
+        await publicationReading.savePublicReading({
+            userId: readerId,
+            sessionId: session.sessionId,
+            position: 100,
+            finish: true
+        });
+
+    assert.equal(finished.chapterCompleted, true);
+    assert.equal(finished.sessionClosed, true);
+
+    await assert.rejects(
+        publicationReading.savePublicReading({
+            userId: readerId,
+            sessionId: session.sessionId,
+            position: 50
+        }),
+        { code: "PUBLIC_READING_SESSION_CLOSED" }
+    );
+});
+
+
+const publicationContributions =
+    require("../models/storyContributionModel");
+
+const publicationContributionReview =
+    require("../models/storyContributionReviewModel");
+
+const publicationReports =
+    require("../models/storyReportModel");
+
+const publicationReportResolution =
+    require("../models/storyReportResolutionModel");
+
+async function createContributionFixture() {
+    const fixture = await createPublicationFixture();
+
+    const adminId =
+        await approvePublicationFixture(fixture);
+
+    const contributorId = await createUser();
+
+    const contribution =
+        await publicationContributions.submitContribution(
+            contributorId,
+            fixture.publicationId,
+            {
+                parentSnapshotId: fixture.rootSnapshotId,
+                contributionType: "continuation",
+                title: "A New Adventure",
+                content: "The reader discovers another secret."
+            }
+        );
+
+    return {
+        ...fixture,
+        adminId,
+        contributorId,
+        contributionId: contribution.contributionId
+    };
+}
+
+test("Contribution: reader can submit continuation", async () => {
+    const fixture = await createContributionFixture();
+
+    const [rows] = await pool.execute(`
+        SELECT status, title
+        FROM story_contributions
+        WHERE id = ?
+    `, [fixture.contributionId]);
+
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, "pending");
+    assert.equal(rows[0].title, "A New Adventure");
+});
+
+test("Contribution: contributor can withdraw submission", async () => {
+    const fixture = await createContributionFixture();
+
+    await publicationContributions.withdrawContribution(
+        fixture.contributorId,
+        fixture.contributionId
+    );
+
+    const [rows] = await pool.execute(`
+        SELECT status
+        FROM story_contributions
+        WHERE id = ?
+    `, [fixture.contributionId]);
+
+    assert.equal(rows[0].status, "withdrawn");
+});
+
+test("Contribution: author can reject submission", async () => {
+    const fixture = await createContributionFixture();
+
+    const result =
+        await publicationContributionReview.reviewContribution(
+            fixture.userId,
+            fixture.storyId,
+            fixture.contributionId,
+            {
+                action: "reject",
+                reason: "Temporary rejection test"
+            }
+        );
+
+    assert.equal(result.status, "rejected");
+});
+
+test("Contribution: acceptance creates continuable chapter", async () => {
+    const fixture = await createContributionFixture();
+
+    const result =
+        await publicationContributionReview.reviewContribution(
+            fixture.userId,
+            fixture.storyId,
+            fixture.contributionId,
+            {
+                action: "accept",
+                reason: "Temporary acceptance test"
+            }
+        );
+
+    assert.equal(result.status, "accepted");
+    assert.ok(result.mergedChapterId);
+    assert.equal(result.requiresNewPublication, true);
+
+    const choices = await continuationChoices(
+        fixture.storyId,
+        result.mergedChapterId
+    );
+
+    assert.equal(choices.length, 1);
+    assert.equal(choices[0].nextChapterId, null);
+
+    const snapshot =
+        await publicationPublicQueries.getPublicChapter(
+            fixture.publicationId,
+            fixture.rootSnapshotId
+        );
+
+    assert.equal(snapshot.choices.length, 3);
+});
+
+test("Contribution: inactive contributor cannot be accepted", async () => {
+    const fixture = await createContributionFixture();
+
+    await pool.execute(`
+        UPDATE users
+        SET email_verified_at = NULL
+        WHERE id = ?
+    `, [fixture.contributorId]);
+
+    await assert.rejects(
+        publicationContributionReview.reviewContribution(
+            fixture.userId,
+            fixture.storyId,
+            fixture.contributionId,
+            {
+                action: "accept",
+                reason: "Contributor eligibility test"
+            }
+        ),
+        { code: "CONTRIBUTOR_UNAVAILABLE" }
+    );
+});
+
+async function createReportFixture() {
+    const fixture = await createPublicationFixture();
+
+    const adminId =
+        await approvePublicationFixture(fixture);
+
+    const reporterId = await createUser();
+
+    const report =
+        await publicationReports.submitReport(
+            reporterId,
+            fixture.publicationId,
+            {
+                category: "spam",
+                description: "Temporary report test"
+            }
+        );
+
+    return {
+        ...fixture,
+        adminId,
+        reporterId,
+        reportId: report.reportId
+    };
+}
+
+test("Report: reader can report published story", async () => {
+    const fixture = await createReportFixture();
+
+    const [rows] = await pool.execute(`
+        SELECT status, category
+        FROM story_reports
+        WHERE id = ?
+    `, [fixture.reportId]);
+
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, "pending");
+    assert.equal(rows[0].category, "spam");
+});
+
+test("Report: duplicate open report is blocked", async () => {
+    const fixture = await createReportFixture();
+
+    await assert.rejects(
+        publicationReports.submitReport(
+            fixture.reporterId,
+            fixture.publicationId,
+            {
+                category: "spam",
+                description: "Duplicate report test"
+            }
+        ),
+        { code: "REPORT_ALREADY_EXISTS" }
+    );
+});
+
+test("Report: admin can review and resolve report", async () => {
+    const fixture = await createReportFixture();
+
+    const review =
+        await publicationReportResolution.beginReportReview(
+            fixture.adminId,
+            fixture.reportId
+        );
+
+    assert.equal(review.status, "under_review");
+
+    const resolution =
+        await publicationReportResolution.resolveReport(
+            fixture.adminId,
+            fixture.reportId,
+            {
+                status: "resolved",
+                reason: "Temporary resolution test"
+            }
+        );
+
+    assert.equal(resolution.status, "resolved");
+});
+
+test("Report: ordinary reader cannot resolve report", async () => {
+    const fixture = await createReportFixture();
+
+    const otherUser = await createUser();
+
+    await assert.rejects(
+        publicationReportResolution.resolveReport(
+            otherUser,
+            fixture.reportId,
+            {
+                status: "resolved",
+                reason: "Unauthorized resolution test"
+            }
+        ),
+        { code: "PUBLICATION_MODERATION_FORBIDDEN" }
+    );
+});
+
+test("Report: reporter cannot moderate own report", async () => {
+    const fixture = await createReportFixture();
+
+    await pool.execute(`
+        UPDATE users
+        SET role_id = (
+            SELECT id FROM roles
+            WHERE name = 'admin'
+        )
+        WHERE id = ?
+    `, [fixture.reporterId]);
+
+    await assert.rejects(
+        publicationReportResolution.beginReportReview(
+            fixture.reporterId,
+            fixture.reportId
+        ),
+        { code: "REPORT_SELF_MODERATION" }
+    );
+
+    await assert.rejects(
+        publicationReportResolution.resolveReport(
+            fixture.reporterId,
+            fixture.reportId,
+            {
+                status: "resolved",
+                reason: "Self moderation test"
+            }
+        ),
+        { code: "REPORT_SELF_MODERATION" }
+    );
+});
+
+
+const publicationBookmarks =
+    require("../models/storyBookmarkModel");
+
+const publicationReviews =
+    require("../models/storyReviewModel");
+
+async function createNormalPublicationFixture() {
+    const userId = await createUser();
+
+    const req = generationRequest(userId);
+
+    const { service } = setup(req.input);
+
+    const story = await service.generateStory(req);
+
+    assert.equal(story.status, "succeeded");
+
+    const publication =
+        await publicationTestModel.submitPublication(
+            userId,
+            story.storyId,
+            {}
+        );
+
+    const fixture = {
+        userId,
+        storyId: story.storyId,
+        chapterId: story.chapterId,
+        ...publication
+    };
+
+    const adminId =
+        await approvePublicationFixture(fixture);
+
+    return {
+        ...fixture,
+        adminId
+    };
+}
+
+test("Public library: reader can bookmark approved story", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const readerId = await createUser();
+
+    await publicationBookmarks.addBookmark(
+        readerId,
+        fixture.storyId
+    );
+
+    const [rows] = await pool.execute(`
+        SELECT id
+        FROM story_bookmarks
+        WHERE user_id = ?
+          AND story_id = ?
+    `, [readerId, fixture.storyId]);
+
+    assert.equal(rows.length, 1);
+});
+
+test("Public library: pending story cannot be bookmarked", async () => {
+    const fixture = await createPublicationFixture();
+
+    const readerId = await createUser();
+
+    await assert.rejects(
+        publicationBookmarks.addBookmark(
+            readerId,
+            fixture.storyId
+        ),
+        { code: "LIBRARY_STORY_NOT_FOUND" }
+    );
+});
+
+test("Public library: duplicate bookmark is prevented", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const readerId = await createUser();
+
+    await publicationBookmarks.addBookmark(
+        readerId,
+        fixture.storyId
+    );
+
+    await publicationBookmarks.addBookmark(
+        readerId,
+        fixture.storyId
+    );
+
+    const [rows] = await pool.execute(`
+        SELECT COUNT(*) AS total
+        FROM story_bookmarks
+        WHERE user_id = ?
+          AND story_id = ?
+    `, [readerId, fixture.storyId]);
+
+    assert.equal(Number(rows[0].total), 1);
+});
+
+test("Public library: reader can remove bookmark", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const readerId = await createUser();
+
+    await publicationBookmarks.addBookmark(
+        readerId,
+        fixture.storyId
+    );
+
+    await publicationBookmarks.removeBookmark(
+        readerId,
+        fixture.storyId
+    );
+
+    const [rows] = await pool.execute(`
+        SELECT id
+        FROM story_bookmarks
+        WHERE user_id = ?
+          AND story_id = ?
+    `, [readerId, fixture.storyId]);
+
+    assert.equal(rows.length, 0);
+});
+
+test("Public library: hidden story cannot be bookmarked", async () => {
+    const fixture = await createPublicationFixture();
+
+    const adminId =
+        await approvePublicationFixture(fixture);
+
+    await publicationTestModeration.moderatePublication(
+        adminId,
+        fixture.publicationId,
+        {
+            action: "hide",
+            reason: "Temporary bookmark visibility test"
+        }
+    );
+
+    const readerId = await createUser();
+
+    await assert.rejects(
+        publicationBookmarks.addBookmark(
+            readerId,
+            fixture.storyId
+        ),
+        { code: "LIBRARY_STORY_NOT_FOUND" }
+    );
+});
+
+test("Public reading: completed ending marks story complete", async () => {
+    const fixture =
+        await createNormalPublicationFixture();
+
+    const readerId = await createUser();
+
+    const session =
+        await publicationReading.startPublicReading({
+            userId: readerId,
+            publicationId: fixture.publicationId,
+            snapshotId: fixture.rootSnapshotId
+        });
+
+    const result =
+        await publicationReading.savePublicReading({
+            userId: readerId,
+            sessionId: session.sessionId,
+            position: 100,
+            finish: true
+        });
+
+    assert.equal(result.chapterCompleted, true);
+    assert.equal(result.endingCompleted, true);
+    assert.equal(result.sessionClosed, true);
+});
+
+test("Public reading: unpublished chapter cannot be opened", async () => {
+    const fixture =
+        await createNormalPublicationFixture();
+
+    const readerId = await createUser();
+
+    await publicationTestModel.unpublishStory(
+        fixture.userId,
+        fixture.storyId
+    );
+
+    await assert.rejects(
+        publicationReading.startPublicReading({
+            userId: readerId,
+            publicationId: fixture.publicationId,
+            snapshotId: fixture.rootSnapshotId
+        }),
+        { code: "PUBLICATION_CHAPTER_NOT_FOUND" }
+    );
+});
+
+
+const publicReviewQueries =
+    require("../models/storyReviewQueryModel");
+
+const publicCollections =
+    require("../models/storyCollectionModel");
+
+const publicCollectionQueries =
+    require("../models/storyCollectionQueryModel");
+
+async function completePublicStory(fixture, readerId) {
+    const session =
+        await publicationReading.startPublicReading({
+            userId: readerId,
+            publicationId: fixture.publicationId,
+            snapshotId: fixture.rootSnapshotId
+        });
+
+    await publicationReading.savePublicReading({
+        userId: readerId,
+        sessionId: session.sessionId,
+        position: 100,
+        finish: true
+    });
+}
+
+test("Public review: incomplete story cannot be reviewed", async () => {
+    const fixture =
+        await createNormalPublicationFixture();
+
+    const readerId = await createUser();
+
+    await assert.rejects(
+        publicationReviews.saveReview(
+            readerId,
+            fixture.storyId,
+            { rating: 5 }
+        ),
+        { code: "STORY_NOT_COMPLETED" }
+    );
+});
+
+test("Public review: completed story can be rated", async () => {
+    const fixture =
+        await createNormalPublicationFixture();
+
+    const readerId = await createUser();
+
+    await completePublicStory(fixture, readerId);
+
+    const review =
+        await publicationReviews.saveReview(
+            readerId,
+            fixture.storyId,
+            {
+                rating: 5,
+                reviewText: "An enjoyable story."
+            }
+        );
+
+    assert.equal(review.rating, 5);
+    assert.equal(review.created, true);
+
+    const summary =
+        await publicReviewQueries.getRatingSummary(
+            readerId,
+            fixture.storyId
+        );
+
+    assert.equal(summary.ratingCount, 1);
+    assert.equal(summary.averageRating, 5);
+    assert.equal(summary.reviewCount, 1);
+});
+
+test("Public review: rating can be edited and deleted", async () => {
+    const fixture =
+        await createNormalPublicationFixture();
+
+    const readerId = await createUser();
+
+    await completePublicStory(fixture, readerId);
+
+    const first =
+        await publicationReviews.saveReview(
+            readerId,
+            fixture.storyId,
+            { rating: 5 }
+        );
+
+    const updated =
+        await publicationReviews.saveReview(
+            readerId,
+            fixture.storyId,
+            { rating: 4 }
+        );
+
+    assert.equal(updated.reviewId, first.reviewId);
+    assert.equal(updated.created, false);
+    assert.equal(updated.rating, 4);
+
+    await publicationReviews.deleteReview(
+        readerId,
+        fixture.storyId
+    );
+
+    const summary =
+        await publicReviewQueries.getRatingSummary(
+            readerId,
+            fixture.storyId
+        );
+
+    assert.equal(summary.ratingCount, 0);
+    assert.equal(summary.averageRating, null);
+});
+
+test("Public review: spoilers are hidden by default", async () => {
+    const fixture =
+        await createNormalPublicationFixture();
+
+    const readerId = await createUser();
+    const viewerId = await createUser();
+
+    await completePublicStory(fixture, readerId);
+
+    await publicationReviews.saveReview(
+        readerId,
+        fixture.storyId,
+        {
+            rating: 4,
+            reviewText: "The secret door is the ending.",
+            containsSpoilers: true
+        }
+    );
+
+    const hidden =
+        await publicReviewQueries.listReviews(
+            viewerId,
+            fixture.storyId
+        );
+
+    assert.equal(hidden.reviews.length, 1);
+    assert.equal(hidden.reviews[0].reviewText, null);
+    assert.equal(hidden.reviews[0].spoilerHidden, true);
+
+    const visible =
+        await publicReviewQueries.listReviews(
+            viewerId,
+            fixture.storyId,
+            { spoilers: "include" }
+        );
+
+    assert.equal(
+        visible.reviews[0].reviewText,
+        "The secret door is the ending."
+    );
+});
+
+test("Public review: author review remains private", async () => {
+    const fixture =
+        await createNormalPublicationFixture();
+
+    const readerId = await createUser();
+
+    await completePublicStory(
+        fixture,
+        fixture.userId
+    );
+
+    await publicationReviews.saveReview(
+        fixture.userId,
+        fixture.storyId,
+        {
+            rating: 5,
+            reviewText: "Private author review."
+        }
+    );
+
+    const authorSummary =
+        await publicReviewQueries.getRatingSummary(
+            fixture.userId,
+            fixture.storyId
+        );
+
+    const readerSummary =
+        await publicReviewQueries.getRatingSummary(
+            readerId,
+            fixture.storyId
+        );
+
+    const readerReviews =
+        await publicReviewQueries.listReviews(
+            readerId,
+            fixture.storyId
+        );
+
+    assert.equal(authorSummary.ratingCount, 1);
+    assert.equal(readerSummary.ratingCount, 0);
+    assert.equal(readerReviews.reviews.length, 0);
+});
+
+test("Public review: hidden story reviews are inaccessible", async () => {
+    const fixture =
+        await createNormalPublicationFixture();
+
+    const readerId = await createUser();
+
+    await completePublicStory(fixture, readerId);
+
+    await publicationReviews.saveReview(
+        readerId,
+        fixture.storyId,
+        { rating: 4 }
+    );
+
+    await publicationTestModeration.moderatePublication(
+        fixture.adminId,
+        fixture.publicationId,
+        {
+            action: "hide",
+            reason: "Temporary review privacy test"
+        }
+    );
+
+    await assert.rejects(
+        publicReviewQueries.listReviews(
+            readerId,
+            fixture.storyId
+        ),
+        { code: "LIBRARY_STORY_NOT_FOUND" }
+    );
+});
+
+test("Public collection: approved story can be saved", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const readerId = await createUser();
+
+    const collection =
+        await publicCollections.createCollection(
+            readerId,
+            { name: "Public favourites" }
+        );
+
+    const result =
+        await publicCollections.addStory(
+            readerId,
+            collection.collectionId,
+            fixture.storyId
+        );
+
+    assert.equal(result.added, true);
+    assert.equal(result.created, true);
+
+    const details =
+        await publicCollectionQueries.getCollection(
+            readerId,
+            collection.collectionId
+        );
+
+    assert.equal(details.stories.length, 1);
+
+    assert.equal(
+        details.stories[0].storyId,
+        fixture.storyId
+    );
+});
+
+test("Public collection: pending story cannot be saved", async () => {
+    const fixture = await createPublicationFixture();
+
+    const readerId = await createUser();
+
+    const collection =
+        await publicCollections.createCollection(
+            readerId,
+            { name: "Pending story test" }
+        );
+
+    await assert.rejects(
+        publicCollections.addStory(
+            readerId,
+            collection.collectionId,
+            fixture.storyId
+        ),
+        { code: "LIBRARY_STORY_NOT_FOUND" }
+    );
+});
+
+test("Public collection: private draft title is not exposed", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const readerId = await createUser();
+
+    const collection =
+        await publicCollections.createCollection(
+            readerId,
+            { name: "Snapshot privacy test" }
+        );
+
+    await publicCollections.addStory(
+        readerId,
+        collection.collectionId,
+        fixture.storyId
+    );
+
+    const before =
+        await publicCollectionQueries.getCollection(
+            readerId,
+            collection.collectionId
+        );
+
+    await pool.execute(`
+        UPDATE ai_stories
+        SET title = ?
+        WHERE id = ?
+    `, [
+        "Unpublished private title",
+        fixture.storyId
+    ]);
+
+    const after =
+        await publicCollectionQueries.getCollection(
+            readerId,
+            collection.collectionId
+        );
+
+    assert.equal(
+        after.stories[0].title,
+        before.stories[0].title
+    );
+
+    assert.notEqual(
+        after.stories[0].title,
+        "Unpublished private title"
+    );
+});
+
+test("Public collection: hidden story excluded from list and count", async () => {
+    const fixture = await createPublicationFixture();
+
+    const adminId =
+        await approvePublicationFixture(fixture);
+
+    const readerId = await createUser();
+
+    const collection =
+        await publicCollections.createCollection(
+            readerId,
+            { name: "Visibility test" }
+        );
+
+    await publicCollections.addStory(
+        readerId,
+        collection.collectionId,
+        fixture.storyId
+    );
+
+    await publicationTestModeration.moderatePublication(
+        adminId,
+        fixture.publicationId,
+        {
+            action: "hide",
+            reason: "Temporary collection visibility test"
+        }
+    );
+
+    const details =
+        await publicCollectionQueries.getCollection(
+            readerId,
+            collection.collectionId
+        );
+
+    const list =
+        await publicCollectionQueries.listCollections(
+            readerId
+        );
+
+    assert.equal(details.stories.length, 0);
+    assert.equal(list.collections.length, 1);
+    assert.equal(list.collections[0].storyCount, 0);
+});
+
+
+test("Publication API: authentication required", async () => {
+    const response = await aiApiRequest(
+        "/public/stories"
+    );
+
+    assert.equal(response.status, 401);
+});
+
+test("Publication API: authenticated discovery works", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const readerId = await createUser();
+    const cookie = await createApiCookie(readerId);
+
+    const response = await aiApiRequest(
+        "/public/stories",
+        { cookie }
+    );
+
+    assert.equal(response.status, 200);
+});
+
+test("Publication API: approved story details accessible", async () => {
+    const fixture = await createPublicationFixture();
+
+    await approvePublicationFixture(fixture);
+
+    const readerId = await createUser();
+    const cookie = await createApiCookie(readerId);
+
+    const response = await aiApiRequest(
+        `/public/stories/${fixture.storyId}`,
+        { cookie }
+    );
+
+    assert.equal(response.status, 200);
+});
+
+test("Publication API: pending story details inaccessible", async () => {
+    const fixture = await createPublicationFixture();
+
+    const readerId = await createUser();
+    const cookie = await createApiCookie(readerId);
+
+    const response = await aiApiRequest(
+        `/public/stories/${fixture.storyId}`,
+        { cookie }
+    );
+
+    assert.equal(response.status, 404);
+});
+
+test("Publication API: author can submit story", async () => {
+    const fixture = await createInteractiveFixture();
+
+    const cookie =
+        await createApiCookie(fixture.userId);
+
+    const response = await aiApiRequest(
+        `/publications/${fixture.storyId}/submit`,
+        {
+            cookie,
+            method: "POST",
+            body: {
+                allowReaderBranching: true,
+                allowContributions: true
+            }
+        }
+    );
+
+    assert.equal(response.status, 201);
+});
+
+test("Publication API: invalid permissions rejected", async () => {
+    const fixture = await createInteractiveFixture();
+
+    const cookie =
+        await createApiCookie(fixture.userId);
+
+    const response = await aiApiRequest(
+        `/publications/${fixture.storyId}/submit`,
+        {
+            cookie,
+            method: "POST",
+            body: {
+                allowReaderBranching: "yes"
+            }
+        }
+    );
+
+    assert.equal(response.status, 400);
+});
+
+test("Publication API: foreign origin blocked", async () => {
+    const fixture = await createInteractiveFixture();
+
+    const cookie =
+        await createApiCookie(fixture.userId);
+
+    const response = await aiApiRequest(
+        `/publications/${fixture.storyId}/submit`,
+        {
+            cookie,
+            method: "POST",
+            origin: "https://untrusted.example.invalid",
+            body: {}
+        }
+    );
+
+    assert.equal(response.status, 403);
+});
+
+test("Moderation API: ordinary reader denied", async () => {
+    const readerId = await createUser();
+
+    const cookie = await createApiCookie(readerId);
+
+    const response = await aiApiRequest(
+        "/moderation/publications",
+        { cookie }
+    );
+
+    assert.equal(response.status, 403);
+});
+
+test("Moderation API: admin can approve publication", async () => {
+    const fixture = await createPublicationFixture();
+
+    const adminId = await createPublicationAdmin();
+    const cookie = await createApiCookie(adminId);
+
+    const response = await aiApiRequest(
+        `/moderation/publications/${fixture.publicationId}/action`,
+        {
+            cookie,
+            method: "POST",
+            body: {
+                action: "approve",
+                reason: "Temporary HTTP approval test"
+            }
+        }
+    );
+
+    assert.equal(response.status, 200);
+
+    const [rows] = await pool.execute(`
+        SELECT status
+        FROM story_publications
+        WHERE id = ?
+    `, [fixture.publicationId]);
+
+    assert.equal(rows[0].status, "published");
+});
+
+test("Public reading API: pagination works", async () => {
+    const readerId = await createUser();
+
+    const cookie = await createApiCookie(readerId);
+
+    for (const path of [
+        "/public/reading/current?page=1",
+        "/public/reading/completed?page=1",
+        "/public/reading/history?page=1"
+    ]) {
+        const response = await aiApiRequest(
+            path,
+            { cookie }
+        );
+
+        assert.equal(response.status, 200, path);
+    }
+});
+
+test("Public reading API: invalid pagination rejected", async () => {
+    const readerId = await createUser();
+
+    const cookie = await createApiCookie(readerId);
+
+    for (const path of [
+        "/public/reading/current?page=0",
+        "/public/reading/completed?page=-1",
+        "/public/reading/history?page=abc"
+    ]) {
+        const response = await aiApiRequest(
+            path,
+            { cookie }
+        );
+
+        assert.equal(response.status, 400, path);
+    }
+});
+
+test("Moderation API: history pagination works", async () => {
+    const fixture = await createPublicationFixture();
+
+    const adminId =
+        await approvePublicationFixture(fixture);
+
+    const cookie = await createApiCookie(adminId);
+
+    const response = await aiApiRequest(
+        `/moderation/publications/${fixture.publicationId}/history?page=1`,
+        { cookie }
+    );
+
+    assert.equal(response.status, 200);
 });
 

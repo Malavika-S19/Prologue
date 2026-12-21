@@ -1,4 +1,8 @@
-﻿"use strict";
+"use strict";
+
+const {
+    checkLibraryStoryAccess
+} = require("./storyLibraryAccessModel");
 
 const pool = require("../config/db");
 
@@ -9,7 +13,7 @@ const {
 const {
     transaction,
     lockUser,
-    checkStory,
+
     checkIds,
     fail
 } = require("./storyBookmarkModel");
@@ -146,7 +150,7 @@ async function addStory(
             connection, userId, collectionId
         );
 
-        await checkStory(
+        await checkLibraryStoryAccess(
             connection, userId, storyId
         );
 

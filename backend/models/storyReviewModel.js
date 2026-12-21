@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const {
     validateReview
@@ -7,32 +7,15 @@ const {
 const {
     transaction,
     lockUser,
-    checkStory,
+
     checkIds,
     fail
 } = require("./storyBookmarkModel");
 
-async function checkCompletion(
-    connection, userId, storyId
-) {
-    const [rows] = await connection.execute(`
-        SELECT p.id
-        FROM story_reading_progress p
-        JOIN story_chapters c
-          ON c.id = p.chapter_id
-         AND c.story_id = p.story_id
-        WHERE p.user_id = ?
-          AND p.story_id = ?
-          AND p.is_completed = TRUE
-          AND c.is_ending = TRUE
-        LIMIT 1
-        FOR UPDATE
-    `, [userId, storyId]);
-
-    if (!rows.length) {
-        fail("STORY_NOT_COMPLETED");
-    }
-}
+const {
+    checkLibraryStoryAccess,
+    checkReviewCompletion
+} = require("./storyLibraryAccessModel");
 
 async function saveReview(userId, storyId, input) {
     checkIds(userId, storyId);
@@ -46,12 +29,12 @@ async function saveReview(userId, storyId, input) {
     return transaction(async connection => {
         await lockUser(connection, userId);
 
-        await checkStory(
+        const access = await checkLibraryStoryAccess(
             connection, userId, storyId
         );
 
-        await checkCompletion(
-            connection, userId, storyId
+        await checkReviewCompletion(
+            connection, userId, access
         );
 
         const [existing] = await connection.execute(`

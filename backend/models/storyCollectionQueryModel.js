@@ -34,8 +34,23 @@ async function listCollections(userId, page = 1) {
                 SELECT COUNT(*)
                 FROM story_collection_items i
                 JOIN ai_stories s ON s.id = i.story_id
+        JOIN users author
+          ON author.id = s.user_id
+        LEFT JOIN story_publications pub
+          ON pub.story_id = s.id
+         AND pub.status = 'published'
+        LEFT JOIN story_publication_details pd
+          ON pd.publication_id = pub.id
                 WHERE i.collection_id = c.id
-                  AND s.user_id = c.user_id
+                  AND (
+        s.user_id = c.user_id
+        OR (
+            s.visibility = 'public'
+            AND author.status = 'active'
+            AND author.email_verified_at IS NOT NULL
+            AND pd.publication_id IS NOT NULL
+        )
+    )
                   AND s.status = 'active'
             ) AS storyCount
         FROM story_collections c
@@ -86,26 +101,45 @@ async function getCollection(
     const [rows] = await pool.execute(`
         SELECT
             CAST(s.id AS CHAR) AS storyId,
-            s.title,
-            s.description,
-            s.story_type AS storyType,
-            s.language,
-            s.story_length AS length,
+            CASE WHEN s.user_id = c.user_id
+                THEN s.title ELSE pd.title END AS title,
+            CASE WHEN s.user_id = c.user_id
+                THEN s.description ELSE pd.description END AS description,
+            CASE WHEN s.user_id = c.user_id
+                THEN s.story_type ELSE pd.story_type END AS storyType,
+            CASE WHEN s.user_id = c.user_id
+                THEN s.language ELSE pd.language END AS language,
+            CASE WHEN s.user_id = c.user_id
+                THEN s.story_length ELSE pd.story_length END AS length,
             i.added_at AS addedAt
         FROM story_collection_items i
         JOIN story_collections c
             ON c.id = i.collection_id
         JOIN ai_stories s
             ON s.id = i.story_id
+        JOIN users author
+          ON author.id = s.user_id
+        LEFT JOIN story_publications pub
+          ON pub.story_id = s.id
+         AND pub.status = 'published'
+        LEFT JOIN story_publication_details pd
+          ON pd.publication_id = pub.id
         WHERE i.collection_id = ?
           AND c.user_id = ?
-          AND s.user_id = ?
+          AND (
+        s.user_id = c.user_id
+        OR (
+            s.visibility = 'public'
+            AND author.status = 'active'
+            AND author.email_verified_at IS NOT NULL
+            AND pd.publication_id IS NOT NULL
+        )
+    )
           AND s.status = 'active'
         ORDER BY i.added_at DESC, i.id DESC
         LIMIT ? OFFSET ?
     `, [
         collectionId,
-        userId,
         userId,
         PAGE_SIZE + 1,
         (page - 1) * PAGE_SIZE

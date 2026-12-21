@@ -24,11 +24,26 @@ async function ensureStoryAccess(userId, storyId) {
     checkIds(userId, storyId);
 
     const [rows] = await pool.execute(`
-        SELECT id
-        FROM ai_stories
-        WHERE id = ?
-          AND user_id = ?
-          AND status = 'active'
+        SELECT s.id
+        FROM ai_stories s
+        JOIN users author
+          ON author.id = s.user_id
+        LEFT JOIN story_publications pub
+          ON pub.story_id = s.id
+         AND pub.status = 'published'
+        LEFT JOIN story_publication_details pd
+          ON pd.publication_id = pub.id
+        WHERE s.id = ?
+          AND (
+        s.user_id = ?
+        OR (
+            s.visibility = 'public'
+            AND author.status = 'active'
+            AND author.email_verified_at IS NOT NULL
+            AND pd.publication_id IS NOT NULL
+        )
+    )
+          AND s.status = 'active'
     `, [storyId, userId]);
 
     if (!rows.length) {
@@ -70,11 +85,30 @@ async function getRatingSummary(userId, storyId) {
             COALESCE(SUM(r.rating = 5), 0) AS fiveStars
         FROM story_reviews r
         JOIN ai_stories s ON s.id = r.story_id
+        JOIN users author
+          ON author.id = s.user_id
+        LEFT JOIN story_publications pub
+          ON pub.story_id = s.id
+         AND pub.status = 'published'
+        LEFT JOIN story_publication_details pd
+          ON pd.publication_id = pub.id
         WHERE r.story_id = ?
-          AND s.user_id = ?
+          AND (
+        s.user_id = ?
+        OR (
+            s.visibility = 'public'
+            AND author.status = 'active'
+            AND author.email_verified_at IS NOT NULL
+            AND pd.publication_id IS NOT NULL
+        )
+    )
           AND s.status = 'active'
           AND r.status = 'active'
-    `, [storyId, userId]);
+          AND (
+              r.user_id <> s.user_id
+              OR r.user_id = ?
+          )
+    `, [storyId, userId, userId]);
 
     const row = rows[0];
 
@@ -127,10 +161,29 @@ async function listReviews(
             r.updated_at AS updatedAt
         FROM story_reviews r
         JOIN ai_stories s ON s.id = r.story_id
+        JOIN users author
+          ON author.id = s.user_id
+        LEFT JOIN story_publications pub
+          ON pub.story_id = s.id
+         AND pub.status = 'published'
+        LEFT JOIN story_publication_details pd
+          ON pd.publication_id = pub.id
         WHERE r.story_id = ?
-          AND s.user_id = ?
+          AND (
+        s.user_id = ?
+        OR (
+            s.visibility = 'public'
+            AND author.status = 'active'
+            AND author.email_verified_at IS NOT NULL
+            AND pd.publication_id IS NOT NULL
+        )
+    )
           AND s.status = 'active'
           AND r.status = 'active'
+          AND (
+              r.user_id <> s.user_id
+              OR r.user_id = ?
+          )
           AND (? IS NULL OR r.rating = ?)
         ORDER BY ${orderBy}
         LIMIT ? OFFSET ?
@@ -138,6 +191,7 @@ async function listReviews(
         includeSpoilers,
         includeSpoilers,
         storyId,
+        userId,
         userId,
         filters.rating,
         filters.rating,
@@ -171,9 +225,24 @@ async function getMyReview(userId, storyId) {
             r.updated_at AS updatedAt
         FROM story_reviews r
         JOIN ai_stories s ON s.id = r.story_id
+        JOIN users author
+          ON author.id = s.user_id
+        LEFT JOIN story_publications pub
+          ON pub.story_id = s.id
+         AND pub.status = 'published'
+        LEFT JOIN story_publication_details pd
+          ON pd.publication_id = pub.id
         WHERE r.user_id = ?
           AND r.story_id = ?
-          AND s.user_id = ?
+          AND (
+        s.user_id = ?
+        OR (
+            s.visibility = 'public'
+            AND author.status = 'active'
+            AND author.email_verified_at IS NOT NULL
+            AND pd.publication_id IS NOT NULL
+        )
+    )
           AND s.status = 'active'
     `, [userId, storyId, userId]);
 
@@ -196,8 +265,14 @@ async function listMyReviews(userId, query = {}) {
         SELECT
             CAST(r.id AS CHAR) AS reviewId,
             CAST(r.story_id AS CHAR) AS storyId,
-            s.title AS storyTitle,
-            s.story_type AS storyType,
+            CASE WHEN s.user_id = r.user_id
+                THEN s.title
+                ELSE pd.title
+            END AS storyTitle,
+            CASE WHEN s.user_id = r.user_id
+                THEN s.story_type
+                ELSE pd.story_type
+            END AS storyType,
             r.rating,
             CASE
                 WHEN r.contains_spoilers = TRUE
@@ -215,8 +290,23 @@ async function listMyReviews(userId, query = {}) {
             r.updated_at AS updatedAt
         FROM story_reviews r
         JOIN ai_stories s ON s.id = r.story_id
+        JOIN users author
+          ON author.id = s.user_id
+        LEFT JOIN story_publications pub
+          ON pub.story_id = s.id
+         AND pub.status = 'published'
+        LEFT JOIN story_publication_details pd
+          ON pd.publication_id = pub.id
         WHERE r.user_id = ?
-          AND s.user_id = ?
+          AND (
+        s.user_id = ?
+        OR (
+            s.visibility = 'public'
+            AND author.status = 'active'
+            AND author.email_verified_at IS NOT NULL
+            AND pd.publication_id IS NOT NULL
+        )
+    )
           AND s.status = 'active'
           AND (? IS NULL OR r.rating = ?)
         ORDER BY ${orderBy}
