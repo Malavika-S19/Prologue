@@ -718,6 +718,10 @@ test.after(async () => {
 
                     if (users.length === 1) {
                         await connection.execute(`
+                            DELETE FROM user_sessions
+                            WHERE user_id = ?
+                        `, [fixture.userId]);
+                        await connection.execute(`
                             DELETE FROM ai_generation_requests
                             WHERE user_id = ?
                         `, [fixture.userId]);
@@ -1739,4 +1743,424 @@ test("Concurrent identical continuation charges only once", async () => {
     await assertBalance(fixture.userId, 2, 0);
     assert.equal(await getRequestCount(fixture.userId), 2);
 });
+
+
+const apiApp = require("../server");
+
+const {
+    createSession: createApiTestSession
+} = require("../models/sessionModel");
+
+const {
+    generateToken: generateApiTestToken
+} = require("../utils/tokenUtils");
+
+const {
+    COOKIE_NAME: API_TEST_COOKIE
+} = require("../utils/cookieUtils");
+
+let apiTestServer;
+let apiTestBase;
+
+async function startApiTestServer() {
+    if (apiTestServer) {
+        return;
+    }
+
+    assert.equal(safeConnection, true);
+
+    await new Promise((resolve, reject) => {
+        apiTestServer = apiApp.listen(
+            0,
+            "127.0.0.1",
+            resolve
+        );
+
+        apiTestServer.once("error", reject);
+    });
+
+    apiTestBase =
+        "http://127.0.0.1:" +
+        apiTestServer.address().port;
+}
+
+async function createApiCookie(userId) {
+    const fixture = fixtures.find(
+        item => item.userId === userId
+    );
+
+    assert.ok(fixture);
+
+    const sessionId = await createApiTestSession(
+        userId,
+        "unused-test-password-hash",
+        "Prologue API Integration Test",
+        fixture.email
+    );
+
+    assert.ok(sessionId);
+
+    return API_TEST_COOKIE + "=" +
+        generateApiTestToken(userId, sessionId);
+}
+
+async function aiApiRequest(path, {
+    cookie,
+    method = "GET",
+    body,
+    origin = process.env.FRONTEND_URL
+} = {}) {
+    await startApiTestServer();
+
+    const headers = {};
+
+    if (cookie) {
+        headers.Cookie = cookie;
+    }
+
+    if (origin) {
+        headers.Origin = origin;
+    }
+
+    if (body !== undefined) {
+        headers["Content-Type"] = "application/json";
+    }
+
+    const response = await fetch(
+        apiTestBase + "/api/ai" + path,
+        {
+            method,
+            headers,
+            body: body === undefined
+                ? undefined
+                : JSON.stringify(body)
+        }
+    );
+
+    return {
+        status: response.status,
+        headers: response.headers,
+        body: await response.json()
+    };
+}
+
+test("AI API rejects unauthenticated requests", async () => {
+    const result = await aiApiRequest("/credits");
+
+    assert.equal(result.status, 401);
+});
+
+test("AI API returns initial daily credit balance", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/credits", { cookie }
+    );
+
+    assert.equal(result.status, 200);
+    assert.equal(result.body.creditLimit, 10);
+    assert.equal(result.body.usedCredits, 0);
+    assert.equal(result.body.reservedCredits, 0);
+    assert.equal(result.body.availableCredits, 10);
+    assert.equal(
+        result.headers.get("cache-control"),
+        "no-store"
+    );
+});
+
+test("AI API previews valid story preferences", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/stories/preview",
+        {
+            cookie,
+            method: "POST",
+            body: generationRequest(userId).input
+        }
+    );
+
+    assert.equal(result.status, 200);
+    assert.equal(result.body.creditCost, 1);
+    assert.equal(
+        result.body.preferences.storyType,
+        "normal"
+    );
+
+    assert.equal(await getRequestCount(userId), 0);
+});
+
+test("AI API rejects invalid preview preferences", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/stories/preview",
+        {
+            cookie,
+            method: "POST",
+            body: {
+                ...generationRequest(userId).input,
+                genre: "invalid-genre"
+            }
+        }
+    );
+
+    assert.equal(result.status, 400);
+});
+
+test("AI API rejects untrusted request origin", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/stories/preview",
+        {
+            cookie,
+            method: "POST",
+            origin: "https://untrusted.example.invalid",
+            body: generationRequest(userId).input
+        }
+    );
+
+    assert.equal(result.status, 403);
+});
+
+test("AI API respects disabled generation setting", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+    const req = generationRequest(userId);
+
+    const result = await aiApiRequest(
+        "/stories/generate",
+        {
+            cookie,
+            method: "POST",
+            body: {
+                input: req.input,
+                idempotencyKey: req.idempotencyKey
+            }
+        }
+    );
+
+    assert.equal(result.status, 503);
+    assert.equal(
+        result.body.code,
+        "AI_GENERATION_DISABLED"
+    );
+
+    assert.equal(await getRequestCount(userId), 0);
+});
+
+test("AI API rejects injected user identity", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+    const req = generationRequest(userId);
+
+    const result = await aiApiRequest(
+        "/stories/generate",
+        {
+            cookie,
+            method: "POST",
+            body: {
+                userId: "999",
+                input: req.input,
+                idempotencyKey: req.idempotencyKey
+            }
+        }
+    );
+
+    assert.equal(result.status, 400);
+    assert.equal(await getRequestCount(userId), 0);
+});
+
+test("AI API lists saved personal stories", async () => {
+    const fixture = await createInteractiveFixture();
+    const cookie = await createApiCookie(fixture.userId);
+
+    const result = await aiApiRequest(
+        "/stories", { cookie }
+    );
+
+    assert.equal(result.status, 200);
+    assert.equal(result.body.page, 1);
+    assert.equal(result.body.stories.length, 1);
+    assert.equal(
+        result.body.stories[0].storyId,
+        fixture.storyId
+    );
+});
+
+test("AI API rejects invalid pagination", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/stories?page=-1", { cookie }
+    );
+
+    assert.equal(result.status, 400);
+});
+
+test("AI API retrieves owned story details", async () => {
+    const fixture = await createInteractiveFixture();
+    const cookie = await createApiCookie(fixture.userId);
+
+    const result = await aiApiRequest(
+        "/stories/" + fixture.storyId,
+        { cookie }
+    );
+
+    assert.equal(result.status, 200);
+    assert.equal(result.body.storyId, fixture.storyId);
+    assert.equal(result.body.rootChapterId, fixture.chapterId);
+    assert.equal(result.body.storyType, "interactive");
+    assert.equal(result.body.maxChapters, 3);
+});
+
+test("AI API retrieves chapter and choices", async () => {
+    const fixture = await createInteractiveFixture();
+    const cookie = await createApiCookie(fixture.userId);
+
+    const result = await aiApiRequest(
+        "/stories/" + fixture.storyId +
+        "/chapters/" + fixture.chapterId,
+        { cookie }
+    );
+
+    assert.equal(result.status, 200);
+    assert.equal(result.body.chapterId, fixture.chapterId);
+    assert.equal(result.body.isEnding, false);
+    assert.equal(result.body.choices.length, 3);
+});
+
+test("AI API protects another user's private stories", async () => {
+    const fixture = await createInteractiveFixture();
+    const otherUser = await createUser();
+    const cookie = await createApiCookie(otherUser);
+
+    const story = await aiApiRequest(
+        "/stories/" + fixture.storyId,
+        { cookie }
+    );
+
+    const chapter = await aiApiRequest(
+        "/stories/" + fixture.storyId +
+        "/chapters/" + fixture.chapterId,
+        { cookie }
+    );
+
+    const list = await aiApiRequest(
+        "/stories", { cookie }
+    );
+
+    assert.equal(story.status, 404);
+    assert.equal(chapter.status, 404);
+    assert.equal(list.status, 200);
+    assert.equal(list.body.stories.length, 0);
+});
+
+test("AI API returns actual charged credit balance", async () => {
+    const fixture = await createInteractiveFixture();
+    const cookie = await createApiCookie(fixture.userId);
+
+    const result = await aiApiRequest(
+        "/credits", { cookie }
+    );
+
+    assert.equal(result.status, 200);
+    assert.equal(result.body.usedCredits, 1);
+    assert.equal(result.body.reservedCredits, 0);
+    assert.equal(result.body.availableCredits, 9);
+});
+
+test("AI API protects generation request status", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const req = generationRequest(userId);
+    const { service } = setup(req.input);
+    const generated = await service.generateStory(req);
+
+    const owned = await aiApiRequest(
+        "/requests/" + generated.requestId,
+        { cookie }
+    );
+
+    assert.equal(owned.status, 200);
+    assert.equal(owned.body.status, "succeeded");
+    assert.equal(owned.body.creditStatus, "charged");
+    assert.equal(owned.body.storyId, generated.storyId);
+
+    const otherUser = await createUser();
+    const otherCookie = await createApiCookie(otherUser);
+
+    const denied = await aiApiRequest(
+        "/requests/" + generated.requestId,
+        { cookie: otherCookie }
+    );
+
+    assert.equal(denied.status, 404);
+});
+
+test("AI API reuses saved continuation while AI is disabled", async () => {
+    const fixture = await createInteractiveFixture();
+
+    const choices = await continuationChoices(
+        fixture.storyId,
+        fixture.chapterId
+    );
+
+    const { service } = continuationSetup();
+
+    const generated = await service.continueStory(
+        continuationRequest(fixture, choices[0].id)
+    );
+
+    const cookie = await createApiCookie(fixture.userId);
+
+    const req = continuationRequest(
+        fixture, choices[0].id
+    );
+
+    const result = await aiApiRequest(
+        "/stories/continue",
+        {
+            cookie,
+            method: "POST",
+            body: {
+                storyId: req.storyId,
+                chapterId: req.chapterId,
+                choiceId: req.choiceId,
+                idempotencyKey: req.idempotencyKey
+            }
+        }
+    );
+
+    assert.equal(result.status, 200);
+    assert.equal(result.body.reused, true);
+    assert.equal(result.body.chargedCredits, 0);
+    assert.equal(
+        result.body.chapterId,
+        generated.chapterId
+    );
+
+    await assertBalance(fixture.userId, 2, 0);
+});
+
+test.after(async () => {
+    if (apiTestServer) {
+        await new Promise((resolve, reject) => {
+            apiTestServer.close(error => {
+                if (error) reject(error);
+                else resolve();
+            });
+
+            apiTestServer.closeAllConnections();
+        });
+    }
+});
+
 

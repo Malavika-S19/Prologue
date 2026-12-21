@@ -1,4 +1,4 @@
-require("dotenv").config({
+﻿require("dotenv").config({
     path: require("path").resolve(__dirname, ".env"),
     quiet: true
 });
@@ -84,6 +84,8 @@ app.use("/api/account", require("./routes/accountDeletionRoutes"));
 app.use("/api/account", require("./routes/accountRoutes"));
 app.use("/api/preferences", require("./routes/preferenceRoutes"));
 
+app.use("/api/ai", require("./routes/aiStoryRoutes"));
+
 app.use(notFound);
 app.use(errorHandler);
 
@@ -120,3 +122,4 @@ if (require.main === module) {
 }
 
 module.exports = app;
+
