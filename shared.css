@@ -7,3 +7,17 @@
 [data-theme="dark"] .community-card,[data-theme="dark"] .side-note,[data-theme="dark"] .calendar-mini,[data-theme="dark"] .calendar-month-card,[data-theme="dark"] .profile-card,[data-theme="dark"] .auth-form,[data-theme="dark"] .contact-form-wrap{background:#30231c;color:#eee0cb;border-color:#604a37}[data-theme="dark"] .prologue-form input,[data-theme="dark"] .prologue-form textarea,[data-theme="dark"] .prologue-form select{background:#211812;color:#f5e8d2;border-color:#70583f}[data-theme="dark"] .calendar-preview,[data-theme="dark"] .calendar-tools{background:#241a15}
 @media(max-width:800px){.community-grid,.thought-archive,.event-list{grid-template-columns:1fr 1fr}.calendar-preview,.calendar-tools,.mal-page-grid,.auth-layout,.profile-layout{grid-template-columns:1fr}.quicklink-grid{grid-template-columns:1fr}}
 @media(max-width:520px){.community-grid,.thought-archive,.event-list{grid-template-columns:1fr}.thought-card{padding:26px}.thought-actions{flex-direction:column}}
+
+
+/* Home page: compact horizontal Daily Thought strip */
+.dashboard-preview{display:grid;grid-template-columns:minmax(310px,.9fr) minmax(0,1.6fr);align-items:center;gap:clamp(24px,4vw,64px);padding-top:38px;padding-bottom:38px;background:var(--soft,#eee0cb);}
+.dashboard-preview .thought-heading{margin:0;min-width:0;}
+.dashboard-preview .thought-heading .eyebrow{margin-bottom:10px;}
+.dashboard-preview .thought-heading h2{font-size:clamp(1.8rem,3vw,3rem);line-height:1.08;white-space:nowrap;margin:0;}
+.dashboard-preview .thought-card{width:100%;max-width:none;margin:0;padding:22px 26px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;border-radius:4px;}
+.dashboard-preview .thought-card .thought-mark{font-size:3.2rem;line-height:.7;flex:0 0 auto;}
+.dashboard-preview .thought-card>p{font-size:clamp(1.05rem,1.55vw,1.45rem);line-height:1.25;margin:0;flex:1 1 230px;color:#f2d7a2;}
+.dashboard-preview .thought-card>small{white-space:nowrap;font-size:.85rem;}
+.dashboard-preview .thought-card .text-link{margin:0 0 0 auto;white-space:nowrap;font-size:.9rem;}
+@media(max-width:900px){.dashboard-preview{grid-template-columns:1fr;gap:20px}.dashboard-preview .thought-heading h2{white-space:normal}.dashboard-preview .thought-card{gap:12px}}
+@media(max-width:560px){.dashboard-preview{padding-top:34px;padding-bottom:34px}.dashboard-preview .thought-card{padding:20px;align-items:flex-start}.dashboard-preview .thought-card>p{flex-basis:100%}.dashboard-preview .thought-card .text-link{margin-left:0;white-space:normal}}

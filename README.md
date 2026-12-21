@@ -47,3 +47,7 @@ The library uses actual edition cover images from Google Books and Open Library.
 
 
 Latest catalogue adjustment: Randamoozham has been removed at the user's request. Chemmeen uses the Malayalam-edition ISBN 9788171305506; it is shown only if its original cover image loads successfully.
+
+
+## Navigation structure
+The primary navigation highlights Home, About, Why Join, Explore Books, Prologue Weekly, Events, Dashboard, Join Us and Login. My Reading Lists is grouped under Explore Books. Daily Thoughts, AI Stories, Community, Writers Corner, Literary Calendar, Gallery, Contact and My Profile are grouped in the More menu.
