@@ -453,3 +453,230 @@ test("23. Groq authorization and model configuration", async () => {
 
     assert.ok(!call.url.includes("mock-groq-key"));
 });
+
+function loggingSetup(results, failAt = "") {
+    const events = [];
+    const outcomes = [];
+    const mock = mockFetch(...results);
+
+    const options = {
+        config,
+        requireLogging: true,
+
+        fetchFn: async (...args) => {
+            events.push("fetch");
+            return mock.fetchFn(...args);
+        },
+
+        beforeAttempt: async metadata => {
+            const event = `before:${metadata.provider}`;
+            events.push(event);
+
+            if (failAt === event) {
+                throw new Error("Database unavailable");
+            }
+        },
+
+        afterAttempt: async (metadata, outcome) => {
+            const event = `after:${metadata.provider}`;
+            events.push(event);
+            outcomes.push({ metadata, outcome });
+
+            if (failAt === event) {
+                throw new Error("Database unavailable");
+            }
+        }
+    };
+
+    return { options, events, outcomes, mock };
+}
+
+test("Logging: Gemini success records metadata", async () => {
+    const ctx = loggingSetup([geminiSuccess()]);
+
+    await generateAIText("Private story prompt", ctx.options);
+
+    assert.deepEqual(ctx.events, [
+        "before:gemini",
+        "fetch",
+        "after:gemini"
+    ]);
+
+    const { metadata, outcome } = ctx.outcomes[0];
+
+    assert.equal(metadata.attemptNumber, 1);
+    assert.equal(metadata.model, config.gemini.model);
+    assert.equal(outcome.status, "succeeded");
+    assert.equal(outcome.httpStatus, 200);
+    assert.equal(outcome.inputTokens, 10);
+    assert.equal(outcome.outputTokens, 20);
+    assert.equal(outcome.errorCode, null);
+    assert.ok(Number.isInteger(outcome.latencyMs));
+    assert.ok(outcome.latencyMs >= 0);
+
+    const logged = JSON.stringify(ctx.outcomes);
+
+    for (const secret of [
+        "mock-gemini-key",
+        "mock-groq-key",
+        "Private story prompt",
+        "A magical forest."
+    ]) {
+        assert.ok(!logged.includes(secret));
+    }
+});
+
+test("Logging: rate limit recorded before fallback", async () => {
+    const ctx = loggingSetup([
+        response(429, {}),
+        groqSuccess()
+    ]);
+
+    const result = await generateAIText(
+        "Story",
+        ctx.options
+    );
+
+    assert.equal(result.provider, "groq");
+
+    assert.deepEqual(ctx.events, [
+        "before:gemini",
+        "fetch",
+        "after:gemini",
+        "before:groq",
+        "fetch",
+        "after:groq"
+    ]);
+
+    assert.equal(
+        ctx.outcomes[0].outcome.status,
+        "rate_limited"
+    );
+
+    assert.equal(
+        ctx.outcomes[0].outcome.httpStatus,
+        429
+    );
+
+    assert.equal(
+        ctx.outcomes[1].metadata.attemptNumber,
+        2
+    );
+
+    assert.equal(
+        ctx.outcomes[1].outcome.status,
+        "succeeded"
+    );
+});
+
+test("Logging: timeout recorded before fallback", async () => {
+    const error = new Error("Timeout");
+    error.name = "TimeoutError";
+
+    const ctx = loggingSetup([
+        error,
+        groqSuccess()
+    ]);
+
+    await generateAIText("Story", ctx.options);
+
+    assert.equal(
+        ctx.outcomes[0].outcome.status,
+        "timeout"
+    );
+
+    assert.equal(
+        ctx.outcomes[0].outcome.httpStatus,
+        null
+    );
+
+    assert.equal(ctx.mock.calls.length, 2);
+});
+
+test("Logging: safety refusal prevents fallback", async () => {
+    const ctx = loggingSetup([
+        response(200, {
+            candidates: [{
+                finishReason: "SAFETY"
+            }]
+        })
+    ]);
+
+    await assert.rejects(
+        generateAIText("Story", ctx.options),
+        { code: "SAFETY_REFUSAL" }
+    );
+
+    assert.equal(
+        ctx.outcomes[0].outcome.status,
+        "safety_refused"
+    );
+
+    assert.equal(ctx.mock.calls.length, 1);
+});
+
+test("Logging: both provider failures recorded", async () => {
+    const ctx = loggingSetup([
+        response(429, {}),
+        response(503, {})
+    ]);
+
+    await assert.rejects(
+        generateAIText("Story", ctx.options),
+        { code: "PROVIDER_UNAVAILABLE" }
+    );
+
+    assert.deepEqual(
+        ctx.outcomes.map(item => item.outcome.status),
+        ["rate_limited", "failed"]
+    );
+
+    assert.equal(ctx.mock.calls.length, 2);
+});
+
+for (const [stage, results, expectedCalls] of [
+    ["before:gemini", [geminiSuccess()], 0],
+    ["after:gemini", [geminiSuccess()], 1],
+    ["after:gemini", [response(429, {}), groqSuccess()], 1],
+    ["before:groq", [response(429, {}), groqSuccess()], 1],
+    ["after:groq", [response(429, {}), groqSuccess()], 2]
+]) {
+    test(`Logging failure: ${stage}, calls ${expectedCalls}`, async () => {
+        const ctx = loggingSetup(results, stage);
+
+        await assert.rejects(
+            generateAIText("Story", ctx.options),
+            {
+                code: "AI_PROVIDER_LOGGING_RECONCILIATION_REQUIRED"
+            }
+        );
+
+        assert.equal(
+            ctx.mock.calls.length,
+            expectedCalls
+        );
+
+        assert.equal(
+            ctx.events.at(-1),
+            stage
+        );
+    });
+}
+
+test("Logging: mandatory hooks cannot be omitted", async () => {
+    const mock = mockFetch();
+
+    await assert.rejects(
+        generateAIText("Story", {
+            config,
+            requireLogging: true,
+            fetchFn: mock.fetchFn
+        }),
+        {
+            code: "AI_PROVIDER_LOGGING_RECONCILIATION_REQUIRED"
+        }
+    );
+
+    assert.equal(mock.calls.length, 0);
+});
+

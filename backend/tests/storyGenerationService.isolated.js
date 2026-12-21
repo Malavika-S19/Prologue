@@ -779,3 +779,339 @@ test.after(async () => {
 
 
 
+
+const {
+    generateAIText: loggedGenerateAIText
+} = require("../services/ai/aiProviderService");
+
+const {
+    startProviderAttempt,
+    finishProviderAttempt
+} = require("../models/aiProviderAttemptModel");
+
+async function getAttempts(requestId) {
+    const [rows] = await pool.execute(`
+        SELECT
+            attempt_number,
+            provider,
+            model_name,
+            status,
+            input_tokens,
+            output_tokens,
+            http_status,
+            error_code,
+            completed_at
+        FROM ai_provider_attempts
+        WHERE request_id = ?
+        ORDER BY attempt_number
+    `, [requestId]);
+
+    return rows;
+}
+
+function setupDatabaseLogging(req, mode = "success") {
+    let calls = 0;
+
+    const service = createStoryGenerationService({
+        getAIConfig: () => ({
+            enabled: true,
+            timeout: 1000,
+
+            gemini: {
+                apiKey: "mock-key",
+                model: "gemini-helium"
+            },
+
+            groq: {
+                apiKey: "mock-key",
+                model: "openai/gpt-oss-120b"
+            }
+        }),
+
+        finishProviderAttempt: async data => {
+            if (mode === "logging-failure") {
+                throw makeError("ECONNRESET");
+            }
+
+            return finishProviderAttempt(data);
+        },
+
+        generateAIText: async (prompt, options) => {
+            return loggedGenerateAIText(prompt, {
+                ...options,
+
+                fetchFn: async () => {
+                    calls++;
+
+                    const record =
+                        await getGenerationRequest(
+                            req.userId,
+                            req.idempotencyKey
+                        );
+
+                    const attempts =
+                        await getAttempts(record.id);
+
+                    assert.equal(attempts.length, calls);
+                    assert.equal(
+                        attempts.at(-1).status,
+                        "started"
+                    );
+
+                    if (
+                        mode === "fallback" &&
+                        calls === 1
+                    ) {
+                        return {
+                            ok: false,
+                            status: 429,
+                            json: async () => ({})
+                        };
+                    }
+
+                    const text = JSON.stringify(
+                        sampleResponse(req.input)
+                    );
+
+                    if (calls === 2) {
+                        return {
+                            ok: true,
+                            status: 200,
+
+                            json: async () => ({
+                                choices: [{
+                                    finish_reason: "stop",
+                                    message: {
+                                        content: text
+                                    }
+                                }],
+
+                                usage: {
+                                    prompt_tokens: 10,
+                                    completion_tokens: 20
+                                }
+                            })
+                        };
+                    }
+
+                    return {
+                        ok: true,
+                        status: 200,
+
+                        json: async () => ({
+                            candidates: [{
+                                finishReason:
+                                    mode === "safety"
+                                        ? "SAFETY"
+                                        : "STOP",
+
+                                content: {
+                                    parts: [{ text }]
+                                }
+                            }],
+
+                            usageMetadata: {
+                                promptTokenCount: 10,
+                                candidatesTokenCount: 20
+                            }
+                        })
+                    };
+                }
+            });
+        }
+    });
+
+    return {
+        service,
+        calls: () => calls
+    };
+}
+
+test("Database logging: successful generation", async () => {
+    const userId = await createUser();
+    const req = generationRequest(userId);
+    const ctx = setupDatabaseLogging(req);
+
+    const result =
+        await ctx.service.generateStory(req);
+
+    assert.equal(result.status, "succeeded");
+    assert.equal(result.creditStatus, "charged");
+    assert.equal(ctx.calls(), 1);
+
+    const attempts =
+        await getAttempts(result.requestId);
+
+    assert.equal(attempts.length, 1);
+
+    const row = attempts[0];
+
+    assert.equal(row.attempt_number, 1);
+    assert.equal(row.provider, "gemini");
+    assert.equal(row.model_name, "gemini-helium");
+    assert.equal(row.status, "succeeded");
+    assert.equal(row.input_tokens, 10);
+    assert.equal(row.output_tokens, 20);
+    assert.equal(row.http_status, 200);
+    assert.equal(row.error_code, null);
+    assert.ok(row.completed_at);
+
+    await assertBalance(userId, 1, 0);
+    assert.equal(await countStories(userId), 1);
+});
+
+test("Database logging: Gemini to Groq fallback", async () => {
+    const userId = await createUser();
+    const req = generationRequest(userId);
+
+    const ctx = setupDatabaseLogging(
+        req,
+        "fallback"
+    );
+
+    const result =
+        await ctx.service.generateStory(req);
+
+    assert.equal(result.status, "succeeded");
+    assert.equal(ctx.calls(), 2);
+
+    const attempts =
+        await getAttempts(result.requestId);
+
+    assert.deepEqual(
+        attempts.map(row => row.provider),
+        ["gemini", "groq"]
+    );
+
+    assert.deepEqual(
+        attempts.map(row => row.status),
+        ["rate_limited", "succeeded"]
+    );
+
+    assert.equal(attempts[0].error_code, "RATE_LIMITED");
+    assert.equal(attempts[0].http_status, 429);
+    assert.equal(attempts[1].http_status, 200);
+
+    await assertBalance(userId, 1, 0);
+    assert.equal(await countStories(userId), 1);
+});
+
+test("Database logging: safety refusal refunds credits", async () => {
+    const userId = await createUser();
+    const req = generationRequest(userId);
+
+    const ctx = setupDatabaseLogging(
+        req,
+        "safety"
+    );
+
+    const result =
+        await ctx.service.generateStory(req);
+
+    assert.equal(result.status, "failed");
+    assert.equal(result.creditStatus, "released");
+    assert.equal(ctx.calls(), 1);
+
+    const attempts =
+        await getAttempts(result.requestId);
+
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].status, "safety_refused");
+    assert.equal(attempts[0].error_code, "SAFETY_REFUSAL");
+
+    await assertBalance(userId, 0, 0);
+    assert.equal(await countStories(userId), 0);
+});
+
+test("Database logging: duplicate attempt prevented", async () => {
+    const userId = await createUser();
+
+    const reservation =
+        await reserveCredits(request(userId));
+
+    const requestId = reservation.requestId;
+
+    await startProcessing({
+        userId,
+        requestId
+    });
+
+    const data = {
+        userId,
+        requestId,
+        attemptNumber: 1,
+        provider: "gemini",
+        model: "gemini-helium"
+    };
+
+    const results = await Promise.allSettled([
+        startProviderAttempt(data),
+        startProviderAttempt(data)
+    ]);
+
+    assert.equal(
+        results.filter(
+            item => item.status === "fulfilled"
+        ).length,
+        1
+    );
+
+    const rejected = results.find(
+        item => item.status === "rejected"
+    );
+
+    assert.equal(
+        rejected.reason.code,
+        "AI_PROVIDER_ATTEMPT_ALREADY_EXISTS"
+    );
+
+    const attempts = await getAttempts(requestId);
+
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].status, "started");
+
+    await assertBalance(userId, 0, 1);
+});
+
+test("Database logging: failure preserves reservation", async () => {
+    const userId = await createUser();
+    const req = generationRequest(userId);
+
+    const ctx = setupDatabaseLogging(
+        req,
+        "logging-failure"
+    );
+
+    await assert.rejects(
+        ctx.service.generateStory(req),
+        {
+            code: "AI_PROVIDER_LOGGING_RECONCILIATION_REQUIRED"
+        }
+    );
+
+    const record = await getGenerationRequest(
+        userId,
+        req.idempotencyKey
+    );
+
+    assert.equal(record.status, "processing");
+    assert.equal(record.credit_status, "reserved");
+
+    const attempts =
+        await getAttempts(record.id);
+
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].status, "started");
+
+    assert.equal(ctx.calls(), 1);
+
+    await assertBalance(userId, 0, 1);
+    assert.equal(await countStories(userId), 0);
+
+    const duplicate =
+        await ctx.service.generateStory(req);
+
+    assert.equal(duplicate.duplicate, true);
+    assert.equal(ctx.calls(), 1);
+});
+

@@ -16,8 +16,17 @@ const {
 } = require("../../models/aiCreditSettlementModel");
 
 const {
+    startProviderAttempt,
+    finishProviderAttempt
+} = require("../../models/aiProviderAttemptModel");
+
+const {
     generateAIText
 } = require("./aiProviderService");
+
+const {
+    AIProviderLoggingError
+} = require("./providerLoggingErrors");
 
 const {
     createStoryRequestIdentity
@@ -71,6 +80,8 @@ function createStoryGenerationService(
         completeGeneration,
         releaseCredits,
         generateAIText,
+        startProviderAttempt,
+        finishProviderAttempt,
         createStoryRequestIdentity,
         buildConfirmedStoryPrompt,
         validateStoryResponse,
@@ -142,10 +153,8 @@ function createStoryGenerationService(
             );
         }
 
-        let reservation;
-
-        try {
-            reservation = await deps.reserveCredits({
+        const reservation =
+            await deps.reserveCredits({
                 userId,
                 operation: identity.operation,
                 idempotencyKey:
@@ -153,14 +162,9 @@ function createStoryGenerationService(
                 requestHash:
                     identity.requestHash
             });
-        } catch (error) {
-            throw error;
-        }
 
         const requestId = reservation.requestId;
 
-        // Existing requests must never trigger
-        // another external AI call.
         if (!reservation.created) {
             return {
                 requestId,
@@ -208,8 +212,6 @@ function createStoryGenerationService(
                 );
             }
 
-            // The processing transaction outcome
-            // may be uncertain. Do not call AI.
             throw new StoryGenerationError(
                 "AI_PROCESSING_RECONCILIATION_REQUIRED",
                 requestId
@@ -230,9 +232,67 @@ function createStoryGenerationService(
         try {
             generated = await deps.generateAIText(
                 builtPrompt.prompt,
-                { config }
+                {
+                    config,
+                    requireLogging: true,
+
+                    beforeAttempt: async metadata => {
+                        const attempt =
+                            await deps.startProviderAttempt({
+                                userId,
+                                requestId,
+                                attemptNumber:
+                                    metadata.attemptNumber,
+                                provider: metadata.provider,
+                                model: metadata.model
+                            });
+
+                        if (attempt?.started !== true) {
+                            throw new AIProviderLoggingError(
+                                "before",
+                                metadata.provider,
+                                metadata.attemptNumber
+                            );
+                        }
+                    },
+
+                    afterAttempt: async (
+                        metadata,
+                        outcome
+                    ) => {
+                        const attempt =
+                            await deps.finishProviderAttempt({
+                                userId,
+                                requestId,
+                                attemptNumber:
+                                    metadata.attemptNumber,
+                                outcome
+                            });
+
+                        if (attempt?.finished !== true) {
+                            throw new AIProviderLoggingError(
+                                "after",
+                                metadata.provider,
+                                metadata.attemptNumber
+                            );
+                        }
+                    }
+                }
             );
         } catch (error) {
+            if (
+                error instanceof AIProviderLoggingError ||
+                error?.code ===
+                    "AI_PROVIDER_LOGGING_RECONCILIATION_REQUIRED"
+            ) {
+                // Preserve the reservation.
+                // Do not blindly retry or refund.
+                throw new StoryGenerationError(
+                    "AI_PROVIDER_LOGGING_RECONCILIATION_REQUIRED",
+                    requestId
+                );
+            }
+
             return refundFailure(
                 userId,
                 requestId,
@@ -287,8 +347,6 @@ function createStoryGenerationService(
                 );
             }
 
-            // Never blindly refund after an
-            // uncertain database commit.
             throw new StoryGenerationError(
                 "AI_SETTLEMENT_RECONCILIATION_REQUIRED",
                 requestId

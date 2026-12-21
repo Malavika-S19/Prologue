@@ -513,3 +513,180 @@ test("provider failure mapper handles missing error", () => {
         "PROVIDER_FAILED"
     );
 });
+
+const {
+    generateAIText: realGenerateAIText
+} = require("../services/ai/aiProviderService");
+
+function setupLoggingGeneration(failAt = "") {
+    const events = [];
+    const records = [];
+
+    const ctx = setup({
+        getAIConfig: () => ({
+            enabled: true,
+            timeout: 1000,
+            gemini: {
+                apiKey: "mock-key",
+                model: "gemini-helium"
+            },
+            groq: {
+                apiKey: "mock-key",
+                model: "openai/gpt-oss-120b"
+            }
+        }),
+
+        startProviderAttempt: async data => {
+            events.push("before");
+            records.push(data);
+
+            if (failAt === "before") {
+                throw makeError("ECONNRESET");
+            }
+
+            return {
+                started: failAt !== "invalid-before"
+            };
+        },
+
+        finishProviderAttempt: async data => {
+            events.push("after");
+            records.push(data);
+
+            if (failAt === "after") {
+                throw makeError("ECONNRESET");
+            }
+
+            return {
+                finished: failAt !== "invalid-after"
+            };
+        },
+
+        generateAIText: async (prompt, options) => {
+            assert.equal(options.requireLogging, true);
+
+            return realGenerateAIText(prompt, {
+                ...options,
+
+                fetchFn: async () => {
+                    events.push("fetch");
+
+                    return {
+                        ok: true,
+                        status: 200,
+
+                        json: async () => ({
+                            candidates: [{
+                                finishReason:
+                                    failAt === "safety"
+                                        ? "SAFETY"
+                                        : "STOP",
+
+                                content: {
+                                    parts: [{
+                                        text: JSON.stringify(story)
+                                    }]
+                                }
+                            }],
+
+                            usageMetadata: {
+                                promptTokenCount: 10,
+                                candidatesTokenCount: 20
+                            }
+                        })
+                    };
+                }
+            });
+        }
+    });
+
+    return { ...ctx, events, records };
+}
+
+test("Generation logging: successful request", async () => {
+    const ctx = setupLoggingGeneration();
+
+    const result =
+        await ctx.service.generateStory(request);
+
+    assert.deepEqual(ctx.events, [
+        "before",
+        "fetch",
+        "after"
+    ]);
+
+    assert.equal(ctx.records[0].userId, "1");
+    assert.equal(ctx.records[0].requestId, "101");
+    assert.equal(ctx.records[0].provider, "gemini");
+
+    assert.equal(
+        ctx.records[1].outcome.status,
+        "succeeded"
+    );
+
+    assert.equal(result.creditStatus, "charged");
+    assert.equal(result.chargedCredits, 1);
+
+    assert.deepEqual(ctx.names(), [
+        "reserve",
+        "start",
+        "complete"
+    ]);
+});
+
+for (const [stage, expectedEvents] of [
+    ["before", ["before"]],
+    ["after", ["before", "fetch", "after"]],
+    ["invalid-before", ["before"]],
+    ["invalid-after", ["before", "fetch", "after"]]
+]) {
+    test(`Generation logging: ${stage} preserves reservation`, async () => {
+        const ctx = setupLoggingGeneration(stage);
+
+        await assert.rejects(
+            ctx.service.generateStory(request),
+            {
+                code: "AI_PROVIDER_LOGGING_RECONCILIATION_REQUIRED",
+                requestId: "101"
+            }
+        );
+
+        assert.deepEqual(
+            ctx.events,
+            expectedEvents
+        );
+
+        assert.deepEqual(ctx.names(), [
+            "reserve",
+            "start"
+        ]);
+    });
+}
+
+test("Generation logging: recorded provider failure refunds", async () => {
+    const ctx = setupLoggingGeneration("safety");
+
+    const result =
+        await ctx.service.generateStory(request);
+
+    assert.deepEqual(ctx.events, [
+        "before",
+        "fetch",
+        "after"
+    ]);
+
+    assert.equal(
+        ctx.records[1].outcome.status,
+        "safety_refused"
+    );
+
+    assert.equal(result.creditStatus, "released");
+    assert.equal(result.failureCode, "SAFETY_REFUSAL");
+
+    assert.deepEqual(ctx.names(), [
+        "reserve",
+        "start",
+        "release"
+    ]);
+});
+
