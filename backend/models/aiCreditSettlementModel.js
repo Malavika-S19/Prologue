@@ -534,10 +534,230 @@ async function getLastInsertId(connection) {
     return validateUserId(rows[0].id);
 }
 
+async function saveContinuation(
+    connection,
+    userId,
+    request,
+    continuation,
+    story
+) {
+    if (!continuation || !story) {
+        throw new AICreditError(
+            "INVALID_CONTINUATION_DATA"
+        );
+    }
+
+    const {
+        storyId,
+        chapterId,
+        choiceId
+    } = continuation;
+
+    for (const id of [
+        storyId, chapterId, choiceId
+    ]) {
+        validateUserId(id);
+    }
+
+    const [rows] = await connection.execute(`
+        SELECT
+            c.chapter_number,
+            c.is_ending,
+            st.max_chapters,
+            ch.next_chapter_id
+        FROM ai_stories s
+        JOIN story_settings st
+            ON st.story_id = s.id
+        JOIN story_chapters c
+            ON c.story_id = s.id
+        JOIN story_choices ch
+            ON ch.story_id = s.id
+            AND ch.chapter_id = c.id
+        WHERE s.id = ?
+            AND s.user_id = ?
+            AND c.id = ?
+            AND ch.id = ?
+            AND s.story_type = 'interactive'
+            AND s.status = 'active'
+        FOR UPDATE
+    `, [
+        storyId,
+        userId,
+        chapterId,
+        choiceId
+    ]);
+
+    if (rows.length !== 1) {
+        throw new AICreditError(
+            "STORY_CHOICE_NOT_FOUND"
+        );
+    }
+
+    const context = rows[0];
+
+    if (context.next_chapter_id !== null) {
+        throw new AICreditError(
+            "STORY_CHOICE_ALREADY_GENERATED"
+        );
+    }
+
+    if (
+        Number(context.is_ending) === 1 ||
+        context.chapter_number >= context.max_chapters
+    ) {
+        throw new AICreditError(
+            "STORY_ALREADY_ENDED"
+        );
+    }
+
+    const nextNumber =
+        context.chapter_number + 1;
+
+    const shouldEnd =
+        nextNumber >= context.max_chapters;
+
+    const expectedOperation = shouldEnd
+        ? "generate_ending"
+        : "continue_chapter";
+
+    if (
+        request.operation !== expectedOperation ||
+        story.isEnding !== shouldEnd ||
+        !Array.isArray(story.choices) ||
+        story.choices.length !== (shouldEnd ? 0 : 3)
+    ) {
+        throw new AICreditError(
+            "INVALID_CONTINUATION_DATA"
+        );
+    }
+
+    const {
+        createContinuationIdentity
+    } = require(
+        "../services/ai/storyContinuationPrompt"
+    );
+
+    const [identities] = await connection.execute(`
+        SELECT idempotency_key, request_hash
+        FROM ai_generation_requests
+        WHERE id = ?
+            AND user_id = ?
+    `, [request.id, userId]);
+
+    const identity = createContinuationIdentity({
+        storyId,
+        chapterId,
+        choiceId,
+        operation: expectedOperation
+    }, identities[0].idempotency_key);
+
+    if (
+        identity.requestHash !==
+        identities[0].request_hash
+    ) {
+        throw new AICreditError(
+            "INVALID_CONTINUATION_IDENTITY"
+        );
+    }
+
+    const {
+        validateContinuationResponse
+    } = require(
+        "../services/ai/storyContinuationValidator"
+    );
+
+    const data = validateContinuationResponse(
+        JSON.stringify({
+            chapterTitle: story.chapterTitle,
+            content: story.content,
+            contextSummary: story.contextSummary,
+            choices: story.choices
+        }),
+        shouldEnd
+    );
+
+    await connection.execute(`
+        INSERT INTO story_chapters (
+            story_id,
+            parent_chapter_id,
+            chapter_number,
+            title,
+            content,
+            context_summary,
+            is_ending
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    `, [
+        storyId,
+        chapterId,
+        nextNumber,
+        data.chapterTitle,
+        data.content,
+        data.contextSummary,
+        shouldEnd ? 1 : 0
+    ]);
+
+    const newChapterId =
+        await getLastInsertId(connection);
+
+    const [linked] = await connection.execute(`
+        UPDATE story_choices
+        SET next_chapter_id = ?
+        WHERE id = ?
+            AND story_id = ?
+            AND chapter_id = ?
+            AND next_chapter_id IS NULL
+    `, [
+        newChapterId,
+        choiceId,
+        storyId,
+        chapterId
+    ]);
+
+    if (linked.affectedRows !== 1) {
+        throw new AICreditError(
+            "STORY_CHOICE_LINK_FAILED"
+        );
+    }
+
+    for (
+        let index = 0;
+        index < data.choices.length;
+        index++
+    ) {
+        await connection.execute(`
+            INSERT INTO story_choices (
+                story_id,
+                chapter_id,
+                choice_type,
+                choice_text,
+                display_order
+            )
+            VALUES (?, ?, 'ai_generated', ?, ?)
+        `, [
+            storyId,
+            newChapterId,
+            data.choices[index],
+            index + 1
+        ]);
+    }
+
+    await connection.execute(`
+        UPDATE ai_stories
+        SET updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND user_id = ?
+    `, [storyId, userId]);
+
+    return {
+        storyId,
+        chapterId: newChapterId
+    };
+}
+
 async function completeGeneration({
     userId,
     requestId,
-    story
+    story, continuation
 }) {
     return withLockedRequest(
         userId,
@@ -585,10 +805,17 @@ async function completeGeneration({
 
             assertNotExpired(request, now);
 
-            const data = validateGeneratedStory(
-                story,
-                request.operation
-            );
+            const isContinuation = [
+                "continue_chapter",
+                "generate_ending"
+            ].includes(request.operation);
+
+            const data = isContinuation
+                ? null
+                : validateGeneratedStory(
+                    story,
+                    request.operation
+                );
 
             const [usageRows] = await connection.execute(`
                 SELECT
@@ -625,7 +852,23 @@ async function completeGeneration({
                 );
             }
 
-            // Save the story privately.
+            let storyId;
+            let chapterId;
+
+            if (isContinuation) {
+                const saved = await saveContinuation(
+                    connection,
+                    userId,
+                    request,
+                    continuation,
+                    story
+                );
+
+                storyId = saved.storyId;
+                chapterId = saved.chapterId;
+            } else {
+
+// Save the story privately.
             await connection.execute(`
                 INSERT INTO ai_stories (
                     user_id,
@@ -650,7 +893,7 @@ async function completeGeneration({
                 data.length
             ]);
 
-            const storyId =
+            storyId =
                 await getLastInsertId(connection);
 
             await connection.execute(`
@@ -683,7 +926,7 @@ async function completeGeneration({
                 data.isEnding ? 1 : 0
             ]);
 
-            const chapterId =
+            chapterId =
                 await getLastInsertId(connection);
 
             for (
@@ -708,6 +951,9 @@ async function completeGeneration({
                     data.choices[index],
                     index + 1
                 ]);
+            }
+
+            
             }
 
             // Move reserved credits into used credits.
@@ -783,4 +1029,5 @@ module.exports = {
     startProcessing,
     releaseCredits
 };
+
 

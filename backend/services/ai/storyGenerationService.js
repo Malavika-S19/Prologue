@@ -40,6 +40,19 @@ const {
     validateStoryResponse
 } = require("./storyResponseValidator");
 
+const {
+    getContinuationContext
+} = require("../../models/storyContinuationModel");
+
+const {
+    createContinuationIdentity,
+    buildContinuationPrompt
+} = require("./storyContinuationPrompt");
+
+const {
+    validateContinuationResponse
+} = require("./storyContinuationValidator");
+
 class StoryGenerationError extends Error {
     constructor(code, requestId = null) {
         super(code);
@@ -85,6 +98,10 @@ function createStoryGenerationService(
         createStoryRequestIdentity,
         buildConfirmedStoryPrompt,
         validateStoryResponse,
+        getContinuationContext,
+        createContinuationIdentity,
+        buildContinuationPrompt,
+        validateContinuationResponse,
         ...dependencies
     };
 
@@ -153,6 +170,82 @@ function createStoryGenerationService(
             );
         }
 
+        return executeGeneration({
+            userId,
+            config,
+            identity,
+            builtPrompt
+        });
+    }
+
+    async function continueStory({
+        userId,
+        storyId,
+        chapterId,
+        choiceId,
+        idempotencyKey
+    }) {
+        deps.validateUserId(userId);
+
+        const context =
+            await deps.getContinuationContext({
+                userId,
+                storyId,
+                chapterId,
+                choiceId
+            });
+
+        const identity =
+            deps.createContinuationIdentity(
+                context,
+                idempotencyKey
+            );
+
+        // Reuse previously generated chapters.
+        if (context.nextChapterId !== null) {
+            return {
+                requestId: null,
+                duplicate: true,
+                reused: true,
+                storyId: context.storyId,
+                chapterId: context.nextChapterId,
+                status: "succeeded",
+                creditStatus: "not_required",
+                chargedCredits: 0
+            };
+        }
+
+        const config = deps.getAIConfig();
+
+        if (!config.enabled) {
+            throw new StoryGenerationError(
+                "AI_GENERATION_DISABLED"
+            );
+        }
+
+        const builtPrompt = {
+            operation: identity.operation,
+            prompt: deps.buildContinuationPrompt(
+                context
+            )
+        };
+
+        return executeGeneration({
+            userId,
+            config,
+            identity,
+            builtPrompt,
+            continuation: context
+        });
+    }
+
+    async function executeGeneration({
+        userId,
+        config,
+        identity,
+        builtPrompt,
+        continuation = null
+    }) {
         const reservation =
             await deps.reserveCredits({
                 userId,
@@ -225,6 +318,68 @@ function createStoryGenerationService(
                 status: processing.status,
                 creditStatus: "reserved"
             };
+        }
+
+        if (continuation) {
+            let current;
+
+            try {
+                current =
+                    await deps.getContinuationContext({
+                        userId,
+                        storyId: continuation.storyId,
+                        chapterId: continuation.chapterId,
+                        choiceId: continuation.choiceId
+                    });
+            } catch (error) {
+                if ([
+                    "STORY_CHOICE_NOT_FOUND",
+                    "STORY_ALREADY_ENDED"
+                ].includes(error?.code)) {
+                    return refundFailure(
+                        userId,
+                        requestId,
+                        "GENERATION_CANCELLED"
+                    );
+                }
+
+                throw new StoryGenerationError(
+                    "AI_PROCESSING_RECONCILIATION_REQUIRED",
+                    requestId
+                );
+            }
+
+            if (current.nextChapterId !== null) {
+                const refunded = await refundFailure(
+                    userId,
+                    requestId,
+                    "GENERATION_CANCELLED"
+                );
+
+                return {
+                    requestId,
+                    duplicate: true,
+                    reused: true,
+                    storyId: current.storyId,
+                    chapterId: current.nextChapterId,
+                    status: "succeeded",
+                    creditStatus: "released",
+                    refundedCredits:
+                        refunded.refundedCredits,
+                    chargedCredits: 0
+                };
+            }
+
+            if (
+                current.operation !==
+                continuation.operation
+            ) {
+                return refundFailure(
+                    userId,
+                    requestId,
+                    "GENERATION_CANCELLED"
+                );
+            }
         }
 
         let generated;
@@ -303,10 +458,15 @@ function createStoryGenerationService(
         let story;
 
         try {
-            story = deps.validateStoryResponse(
-                generated.text,
-                identity.preferences
-            );
+            story = continuation
+                ? deps.validateContinuationResponse(
+                    generated.text,
+                    continuation.shouldEnd
+                )
+                : deps.validateStoryResponse(
+                    generated.text,
+                    identity.preferences
+                );
         } catch {
             return refundFailure(
                 userId,
@@ -322,7 +482,7 @@ function createStoryGenerationService(
                 await deps.completeGeneration({
                     userId,
                     requestId,
-                    story
+                    story, ...(continuation ? { continuation } : {})
                 });
         } catch (error) {
             if (
@@ -365,9 +525,7 @@ function createStoryGenerationService(
         };
     }
 
-    return Object.freeze({
-        generateStory
-    });
+    return Object.freeze({ generateStory, continueStory });
 }
 
 const defaultService =
@@ -378,5 +536,7 @@ module.exports = {
     mapProviderFailure,
     createStoryGenerationService,
     generateStory:
-        defaultService.generateStory
+        defaultService.generateStory,
+    continueStory: defaultService.continueStory
 };
+

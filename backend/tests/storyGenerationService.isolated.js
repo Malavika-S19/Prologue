@@ -730,13 +730,22 @@ test.after(async () => {
                             )
                         `, [fixture.userId]);
 
-                        await connection.execute(`
-                            DELETE FROM story_chapters
+                        const [chapters] = await connection.execute(`
+                            SELECT CAST(id AS CHAR) AS id
+                            FROM story_chapters
                             WHERE story_id IN (
                                 SELECT id FROM ai_stories
                                 WHERE user_id = ?
                             )
+                            ORDER BY chapter_number DESC
                         `, [fixture.userId]);
+
+                        for (const chapter of chapters) {
+                            await connection.execute(`
+                                DELETE FROM story_chapters
+                                WHERE id = ?
+                            `, [chapter.id]);
+                        }
 
                         await connection.execute(`
                             DELETE FROM ai_stories
@@ -1113,5 +1122,372 @@ test("Database logging: failure preserves reservation", async () => {
 
     assert.equal(duplicate.duplicate, true);
     assert.equal(ctx.calls(), 1);
+});
+
+
+
+async function createInteractiveFixture() {
+    const userId = await createUser();
+
+    const req = generationRequest(userId, {
+        storyType: "interactive",
+        length: "short"
+    });
+
+    const { service } = setup(req.input);
+
+    const root = await service.generateStory(req);
+
+    assert.equal(root.status, "succeeded");
+    assert.equal(root.chargedCredits, 1);
+
+    return {
+        userId,
+        storyId: root.storyId,
+        chapterId: root.chapterId
+    };
+}
+
+async function continuationChoices(storyId, chapterId) {
+    const [rows] = await pool.execute(`
+        SELECT
+            CAST(id AS CHAR) AS id,
+            CAST(next_chapter_id AS CHAR) AS nextChapterId,
+            choice_text
+        FROM story_choices
+        WHERE story_id = ?
+          AND chapter_id = ?
+        ORDER BY display_order
+    `, [storyId, chapterId]);
+
+    return rows;
+}
+
+async function continuationChapter(storyId, chapterId) {
+    const [rows] = await pool.execute(`
+        SELECT
+            CAST(id AS CHAR) AS id,
+            CAST(parent_chapter_id AS CHAR) AS parentId,
+            chapter_number,
+            is_ending,
+            content
+        FROM story_chapters
+        WHERE story_id = ?
+          AND id = ?
+    `, [storyId, chapterId]);
+
+    assert.equal(rows.length, 1);
+
+    return rows[0];
+}
+
+function continuationRequest(fixture, choiceId) {
+    return {
+        userId: fixture.userId,
+        storyId: fixture.storyId,
+        chapterId: fixture.chapterId,
+        choiceId,
+        idempotencyKey: crypto.randomUUID()
+    };
+}
+
+function continuationSetup({
+    ending = false,
+    invalid = false,
+    failure = null
+} = {}) {
+    let calls = 0;
+
+    const service = createStoryGenerationService({
+        getAIConfig: () => ({
+            enabled: true
+        }),
+
+        generateAIText: async () => {
+            calls++;
+
+            if (failure) {
+                throw makeError(failure);
+            }
+
+            return {
+                text: invalid
+                    ? "invalid JSON"
+                    : JSON.stringify({
+                        chapterTitle: "The Next Adventure",
+                        content: "The reader follows the chosen path.",
+                        contextSummary: "The adventure continues.",
+                        choices: ending
+                            ? []
+                            : [
+                                "Explore further",
+                                "Read the message",
+                                "Follow the light"
+                            ]
+                    })
+            };
+        }
+    });
+
+    return {
+        service,
+        calls: () => calls
+    };
+}
+
+test("Continuation saves chapter and charges one credit", async () => {
+    const fixture = await createInteractiveFixture();
+
+    const choices = await continuationChoices(
+        fixture.storyId,
+        fixture.chapterId
+    );
+
+    const { service, calls } = continuationSetup();
+
+    const result = await service.continueStory(
+        continuationRequest(fixture, choices[0].id)
+    );
+
+    assert.equal(result.status, "succeeded");
+    assert.equal(result.chargedCredits, 1);
+    assert.equal(result.storyId, fixture.storyId);
+    assert.equal(calls(), 1);
+
+    const chapter = await continuationChapter(
+        result.storyId,
+        result.chapterId
+    );
+
+    assert.equal(chapter.parentId, fixture.chapterId);
+    assert.equal(chapter.chapter_number, 2);
+    assert.equal(Number(chapter.is_ending), 0);
+
+    const updated = await continuationChoices(
+        fixture.storyId,
+        fixture.chapterId
+    );
+
+    assert.equal(updated[0].nextChapterId, result.chapterId);
+
+    const nextChoices = await continuationChoices(
+        result.storyId,
+        result.chapterId
+    );
+
+    assert.equal(nextChoices.length, 3);
+
+    await assertBalance(fixture.userId, 2, 0);
+});
+
+test("Existing chapter is reused without additional charge", async () => {
+    const fixture = await createInteractiveFixture();
+
+    const choices = await continuationChoices(
+        fixture.storyId,
+        fixture.chapterId
+    );
+
+    const { service, calls } = continuationSetup();
+
+    const first = await service.continueStory(
+        continuationRequest(fixture, choices[0].id)
+    );
+
+    const second = await service.continueStory(
+        continuationRequest(fixture, choices[0].id)
+    );
+
+    assert.equal(second.reused, true);
+    assert.equal(second.chapterId, first.chapterId);
+    assert.equal(second.chargedCredits, 0);
+    assert.equal(calls(), 1);
+
+    await assertBalance(fixture.userId, 2, 0);
+    assert.equal(await getRequestCount(fixture.userId), 2);
+});
+
+test("Different choices create alternate paths", async () => {
+    const fixture = await createInteractiveFixture();
+
+    const choices = await continuationChoices(
+        fixture.storyId,
+        fixture.chapterId
+    );
+
+    const { service, calls } = continuationSetup();
+
+    const first = await service.continueStory(
+        continuationRequest(fixture, choices[0].id)
+    );
+
+    const second = await service.continueStory(
+        continuationRequest(fixture, choices[1].id)
+    );
+
+    assert.notEqual(first.chapterId, second.chapterId);
+    assert.equal(first.storyId, second.storyId);
+    assert.equal(calls(), 2);
+
+    await assertBalance(fixture.userId, 3, 0);
+});
+
+test("Final chapter is saved as an ending", async () => {
+    const fixture = await createInteractiveFixture();
+
+    const choices = await continuationChoices(
+        fixture.storyId,
+        fixture.chapterId
+    );
+
+    const { service } = continuationSetup();
+
+    const middle = await service.continueStory(
+        continuationRequest(fixture, choices[0].id)
+    );
+
+    const middleFixture = {
+        ...fixture,
+        chapterId: middle.chapterId
+    };
+
+    const middleChoices = await continuationChoices(
+        fixture.storyId,
+        middle.chapterId
+    );
+
+    const finalService = continuationSetup({
+        ending: true
+    }).service;
+
+    const ending = await finalService.continueStory(
+        continuationRequest(
+            middleFixture,
+            middleChoices[0].id
+        )
+    );
+
+    assert.equal(ending.status, "succeeded");
+
+    const chapter = await continuationChapter(
+        ending.storyId,
+        ending.chapterId
+    );
+
+    assert.equal(chapter.chapter_number, 3);
+    assert.equal(Number(chapter.is_ending), 1);
+    assert.equal(chapter.parentId, middle.chapterId);
+
+    const finalChoices = await continuationChoices(
+        ending.storyId,
+        ending.chapterId
+    );
+
+    assert.equal(finalChoices.length, 0);
+
+    await assertBalance(fixture.userId, 3, 0);
+});
+
+test("Another user cannot continue a private story", async () => {
+    const fixture = await createInteractiveFixture();
+    const otherUser = await createUser();
+
+    const choices = await continuationChoices(
+        fixture.storyId,
+        fixture.chapterId
+    );
+
+    const { service, calls } = continuationSetup();
+
+    await assert.rejects(
+        service.continueStory({
+            ...continuationRequest(fixture, choices[0].id),
+            userId: otherUser
+        }),
+        { code: "STORY_CHOICE_NOT_FOUND" }
+    );
+
+    assert.equal(calls(), 0);
+    assert.equal(await getRequestCount(otherUser), 0);
+
+    await assertBalance(fixture.userId, 1, 0);
+});
+
+test("Invalid continuation response refunds credit", async () => {
+    const fixture = await createInteractiveFixture();
+
+    const choices = await continuationChoices(
+        fixture.storyId,
+        fixture.chapterId
+    );
+
+    const { service } = continuationSetup({
+        invalid: true
+    });
+
+    const result = await service.continueStory(
+        continuationRequest(fixture, choices[0].id)
+    );
+
+    assert.equal(result.status, "failed");
+    assert.equal(result.creditStatus, "released");
+    assert.equal(result.failureCode, "INVALID_AI_RESPONSE");
+
+    const updated = await continuationChoices(
+        fixture.storyId,
+        fixture.chapterId
+    );
+
+    assert.equal(updated[0].nextChapterId, null);
+
+    await assertBalance(fixture.userId, 1, 0);
+});
+
+test("Continuation provider timeout refunds credit", async () => {
+    const fixture = await createInteractiveFixture();
+
+    const choices = await continuationChoices(
+        fixture.storyId,
+        fixture.chapterId
+    );
+
+    const { service } = continuationSetup({
+        failure: "PROVIDER_TIMEOUT"
+    });
+
+    const result = await service.continueStory(
+        continuationRequest(fixture, choices[0].id)
+    );
+
+    assert.equal(result.status, "failed");
+    assert.equal(result.failureCode, "PROVIDER_TIMEOUT");
+    assert.equal(result.creditStatus, "released");
+
+    await assertBalance(fixture.userId, 1, 0);
+});
+
+test("Repeated continuation request does not charge twice", async () => {
+    const fixture = await createInteractiveFixture();
+
+    const choices = await continuationChoices(
+        fixture.storyId,
+        fixture.chapterId
+    );
+
+    const { service, calls } = continuationSetup();
+
+    const req = continuationRequest(
+        fixture,
+        choices[0].id
+    );
+
+    const first = await service.continueStory(req);
+    const second = await service.continueStory(req);
+
+    assert.equal(first.chapterId, second.chapterId);
+    assert.equal(second.duplicate, true);
+    assert.equal(calls(), 1);
+
+    await assertBalance(fixture.userId, 2, 0);
 });
 
