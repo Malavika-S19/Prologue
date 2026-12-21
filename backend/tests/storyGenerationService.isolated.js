@@ -3123,3 +3123,472 @@ test("Library HTTP integration: rejects invalid pagination", async () => {
     assert.equal(result.status, 400);
 });
 
+
+const reviewModel = require(
+    "../models/storyReviewModel"
+);
+
+const reviewQueries = require(
+    "../models/storyReviewQueryModel"
+);
+
+const reviewReadingModel = require(
+    "../models/storyReadingModel"
+);
+
+async function createCompletedReviewFixture() {
+    const userId = await createUser();
+
+    const input = generationRequest(userId);
+
+    const { service } = setup(input.input);
+
+    const generated = await service.generateStory(input);
+
+    assert.equal(generated.status, "succeeded");
+
+    const storyId = generated.storyId;
+    const chapterId = generated.chapterId;
+
+    const session = await reviewReadingModel.startReading({
+        userId,
+        storyId,
+        chapterId
+    });
+
+    const completed = await reviewReadingModel.saveReading({
+        userId,
+        sessionId: session.sessionId,
+        position: 100,
+        finish: true
+    });
+
+    assert.equal(completed.endingCompleted, true);
+
+    return { userId, storyId, chapterId };
+}
+
+test("Review integration: rejects incomplete story", async () => {
+    const { userId, storyId } =
+        await createInteractiveFixture();
+
+    await assert.rejects(
+        reviewModel.saveReview(userId, storyId, {
+            rating: 5
+        }),
+        { code: "STORY_NOT_COMPLETED" }
+    );
+});
+
+test("Review integration: empty rating summary", async () => {
+    const { userId, storyId } =
+        await createCompletedReviewFixture();
+
+    const summary = await reviewQueries.getRatingSummary(
+        userId, storyId
+    );
+
+    assert.equal(summary.averageRating, null);
+    assert.equal(summary.ratingCount, 0);
+    assert.equal(summary.reviewCount, 0);
+});
+
+test("Review integration: create update and delete", async () => {
+    const { userId, storyId } =
+        await createCompletedReviewFixture();
+
+    const created = await reviewModel.saveReview(
+        userId, storyId, {
+            rating: 5,
+            reviewText: "Excellent story"
+        }
+    );
+
+    assert.equal(created.created, true);
+
+    const updated = await reviewModel.saveReview(
+        userId, storyId, {
+            rating: 4,
+            reviewText: "Updated review"
+        }
+    );
+
+    assert.equal(updated.created, false);
+    assert.equal(updated.reviewId, created.reviewId);
+
+    const mine = await reviewQueries.getMyReview(
+        userId, storyId
+    );
+
+    assert.equal(mine.rating, 4);
+    assert.equal(mine.reviewText, "Updated review");
+
+    const summary = await reviewQueries.getRatingSummary(
+        userId, storyId
+    );
+
+    assert.equal(summary.averageRating, 4);
+    assert.equal(summary.ratingCount, 1);
+    assert.equal(summary.reviewCount, 1);
+    assert.equal(summary.distribution[4], 1);
+
+    await reviewModel.deleteReview(userId, storyId);
+
+    assert.equal(
+        await reviewQueries.getMyReview(userId, storyId),
+        null
+    );
+
+    const empty = await reviewQueries.getRatingSummary(
+        userId, storyId
+    );
+
+    assert.equal(empty.ratingCount, 0);
+
+    await assertBalance(userId, 1, 0);
+});
+
+test("Review integration: rating without written review", async () => {
+    const { userId, storyId } =
+        await createCompletedReviewFixture();
+
+    await reviewModel.saveReview(
+        userId, storyId, { rating: 3 }
+    );
+
+    const summary = await reviewQueries.getRatingSummary(
+        userId, storyId
+    );
+
+    assert.equal(summary.averageRating, 3);
+    assert.equal(summary.ratingCount, 1);
+    assert.equal(summary.reviewCount, 0);
+});
+
+test("Review integration: spoiler protection", async () => {
+    const { userId, storyId } =
+        await createCompletedReviewFixture();
+
+    await reviewModel.saveReview(userId, storyId, {
+        rating: 5,
+        reviewText: "Secret ending",
+        containsSpoilers: true
+    });
+
+    const hidden = await reviewQueries.listReviews(
+        userId, storyId
+    );
+
+    assert.equal(hidden.reviews[0].reviewText, null);
+    assert.equal(hidden.reviews[0].spoilerHidden, true);
+
+    const visible = await reviewQueries.listReviews(
+        userId, storyId, { spoilers: "include" }
+    );
+
+    assert.equal(
+        visible.reviews[0].reviewText,
+        "Secret ending"
+    );
+
+    assert.equal(visible.reviews[0].spoilerHidden, false);
+});
+
+test("Review integration: rating filters and history", async () => {
+    const { userId, storyId } =
+        await createCompletedReviewFixture();
+
+    await reviewModel.saveReview(
+        userId, storyId, { rating: 5 }
+    );
+
+    const matching = await reviewQueries.listReviews(
+        userId, storyId, {
+            rating: "5",
+            sort: "highest"
+        }
+    );
+
+    assert.equal(matching.reviews.length, 1);
+
+    const nonmatching = await reviewQueries.listReviews(
+        userId, storyId, { rating: "1" }
+    );
+
+    assert.equal(nonmatching.reviews.length, 0);
+
+    const history = await reviewQueries.listMyReviews(
+        userId
+    );
+
+    assert.equal(history.reviews.length, 1);
+    assert.equal(history.reviews[0].storyId, storyId);
+});
+
+test("Review integration: rejects foreign private story", async () => {
+    const { storyId } =
+        await createCompletedReviewFixture();
+
+    const otherUser = await createUser();
+
+    await assert.rejects(
+        reviewModel.saveReview(
+            otherUser, storyId, { rating: 5 }
+        ),
+        { code: "LIBRARY_STORY_NOT_FOUND" }
+    );
+
+    await assert.rejects(
+        reviewQueries.getRatingSummary(
+            otherUser, storyId
+        ),
+        { code: "LIBRARY_STORY_NOT_FOUND" }
+    );
+
+    await assert.rejects(
+        reviewQueries.listReviews(
+            otherUser, storyId
+        ),
+        { code: "LIBRARY_STORY_NOT_FOUND" }
+    );
+});
+
+test("Review integration: hidden review moderation", async () => {
+    const { userId, storyId } =
+        await createCompletedReviewFixture();
+
+    await reviewModel.saveReview(
+        userId, storyId, { rating: 5 }
+    );
+
+    await pool.execute(`
+        UPDATE story_reviews
+        SET status = 'hidden'
+        WHERE user_id = ?
+          AND story_id = ?
+    `, [userId, storyId]);
+
+    const summary = await reviewQueries.getRatingSummary(
+        userId, storyId
+    );
+
+    assert.equal(summary.ratingCount, 0);
+
+    const list = await reviewQueries.listReviews(
+        userId, storyId
+    );
+
+    assert.equal(list.reviews.length, 0);
+
+    await assert.rejects(
+        reviewModel.saveReview(
+            userId, storyId, { rating: 4 }
+        ),
+        { code: "REVIEW_MODERATED" }
+    );
+
+    await assert.rejects(
+        reviewModel.deleteReview(userId, storyId),
+        { code: "REVIEW_MODERATED" }
+    );
+});
+
+
+test("Review HTTP integration: requires authentication", async () => {
+    const result = await aiApiRequest(
+        "/reviews/history"
+    );
+
+    assert.equal(result.status, 401);
+});
+
+test("Review HTTP integration: complete review lifecycle", async () => {
+    const { userId, storyId } =
+        await createCompletedReviewFixture();
+
+    const cookie = await createApiCookie(userId);
+    const path = "/reviews/" + storyId;
+
+    const created = await aiApiRequest(
+        path + "/mine",
+        {
+            cookie,
+            method: "PUT",
+            body: {
+                rating: 5,
+                reviewText: "Secret ending",
+                containsSpoilers: true
+            }
+        }
+    );
+
+    assert.equal(created.status, 201);
+
+    const summary = await aiApiRequest(
+        path + "/summary", { cookie }
+    );
+
+    assert.equal(summary.status, 200);
+    assert.equal(summary.body.averageRating, 5);
+
+    const list = await aiApiRequest(
+        path, { cookie }
+    );
+
+    assert.equal(list.status, 200);
+    assert.equal(list.body.reviews[0].reviewText, null);
+
+    const visible = await aiApiRequest(
+        path + "?spoilers=include", { cookie }
+    );
+
+    assert.equal(
+        visible.body.reviews[0].reviewText,
+        "Secret ending"
+    );
+
+    const mine = await aiApiRequest(
+        path + "/mine", { cookie }
+    );
+
+    assert.equal(mine.status, 200);
+    assert.equal(mine.body.rating, 5);
+
+    const updated = await aiApiRequest(
+        path + "/mine",
+        {
+            cookie,
+            method: "PUT",
+            body: { rating: 4 }
+        }
+    );
+
+    assert.equal(updated.status, 200);
+
+    const history = await aiApiRequest(
+        "/reviews/history", { cookie }
+    );
+
+    assert.equal(history.status, 200);
+    assert.equal(history.body.reviews[0].rating, 4);
+
+    const deleted = await aiApiRequest(
+        path + "/mine",
+        { cookie, method: "DELETE" }
+    );
+
+    assert.equal(deleted.status, 200);
+
+    const missing = await aiApiRequest(
+        path + "/mine", { cookie }
+    );
+
+    assert.equal(missing.status, 404);
+
+    await assertBalance(userId, 1, 0);
+});
+
+test("Review HTTP integration: rejects incomplete story", async () => {
+    const { userId, storyId } =
+        await createInteractiveFixture();
+
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/reviews/" + storyId + "/mine",
+        {
+            cookie,
+            method: "PUT",
+            body: { rating: 5 }
+        }
+    );
+
+    assert.equal(result.status, 409);
+    assert.equal(result.body.code, "STORY_NOT_COMPLETED");
+});
+
+test("Review HTTP integration: rejects invalid rating", async () => {
+    const { userId, storyId } =
+        await createCompletedReviewFixture();
+
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/reviews/" + storyId + "/mine",
+        {
+            cookie,
+            method: "PUT",
+            body: { rating: 6 }
+        }
+    );
+
+    assert.equal(result.status, 400);
+});
+
+test("Review HTTP integration: rejects injected user ID", async () => {
+    const { userId, storyId } =
+        await createCompletedReviewFixture();
+
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/reviews/" + storyId + "/mine",
+        {
+            cookie,
+            method: "PUT",
+            body: {
+                rating: 5,
+                userId: "1"
+            }
+        }
+    );
+
+    assert.equal(result.status, 400);
+});
+
+test("Review HTTP integration: rejects untrusted origin", async () => {
+    const { userId, storyId } =
+        await createCompletedReviewFixture();
+
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/reviews/" + storyId + "/mine",
+        {
+            cookie,
+            method: "PUT",
+            origin: "https://untrusted.example",
+            body: { rating: 5 }
+        }
+    );
+
+    assert.equal(result.status, 403);
+});
+
+test("Review HTTP integration: rejects foreign story", async () => {
+    const { storyId } =
+        await createCompletedReviewFixture();
+
+    const otherUser = await createUser();
+    const cookie = await createApiCookie(otherUser);
+
+    const result = await aiApiRequest(
+        "/reviews/" + storyId + "/summary",
+        { cookie }
+    );
+
+    assert.equal(result.status, 404);
+});
+
+test("Review HTTP integration: rejects invalid filters", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/reviews/history?sort=invalid",
+        { cookie }
+    );
+
+    assert.equal(result.status, 400);
+});
+
