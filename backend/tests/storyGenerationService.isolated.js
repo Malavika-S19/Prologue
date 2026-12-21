@@ -1,0 +1,781 @@
+﻿"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+
+if (
+    process.env.NODE_ENV !== "test" ||
+    process.env.DB_NAME !== "prologue_test_db" ||
+    process.env.DB_USER !== "prologue_test_app" ||
+    process.env.DB_HOST !== "localhost" ||
+    !process.env.DB_PASSWORD
+) {
+    throw new Error("Unsafe test environment.");
+}
+
+process.env.ENABLE_AI_GENERATION = "false";
+process.env.ENABLE_ACCOUNT_CLEANUP = "false";
+process.env.ENABLE_PERMANENT_DELETION = "false";
+process.env.ENABLE_MEDIA_CLEANUP = "false";
+process.env.EMAIL_MODE = "test";
+
+const pool = require("../config/db");
+
+const {
+    reserveCredits,
+    validateUserId
+} = require("../models/aiCreditTransactionModel");
+
+const fixtures = [];
+let safeConnection = false;
+
+test.before(async () => {
+    const [rows] = await pool.query(`
+        SELECT DATABASE() AS db,
+               CURRENT_USER() AS account
+    `);
+
+    assert.equal(rows[0].db, "prologue_test_db");
+    assert.equal(
+        rows[0].account,
+        "prologue_test_app@localhost"
+    );
+
+    safeConnection = true;
+});
+
+async function createUser({
+    status = "active",
+    verified = true
+} = {}) {
+    assert.equal(safeConnection, true);
+
+    const username =
+        "aicredit_" + crypto.randomBytes(8).toString("hex");
+
+    const email = username + "@example.invalid";
+
+    await pool.execute(`
+        INSERT INTO users (
+            role_id,
+            full_name,
+            username,
+            email,
+            password_hash,
+            email_verified_at,
+            status
+        )
+        VALUES (
+            (SELECT id FROM roles WHERE name = 'user'),
+            ?, ?, ?, ?,
+            IF(?, UTC_TIMESTAMP(), NULL),
+            ?
+        )
+    `, [
+        "Temporary AI Credit Test",
+        username,
+        email,
+        "unused-test-password-hash",
+        verified ? 1 : 0,
+        status
+    ]);
+
+    const [rows] = await pool.execute(`
+        SELECT CAST(id AS CHAR) AS id
+        FROM users
+        WHERE username = ? AND email = ?
+    `, [username, email]);
+
+    assert.equal(rows.length, 1);
+
+    const fixture = {
+        userId: rows[0].id,
+        username,
+        email
+    };
+
+    fixtures.push(fixture);
+
+    return fixture.userId;
+}
+
+function request(userId, operation = "normal_short") {
+    return {
+        userId,
+        operation,
+        idempotencyKey: crypto.randomUUID(),
+        requestHash: crypto.randomBytes(32).toString("hex")
+    };
+}
+
+async function getUsage(userId) {
+    const [rows] = await pool.execute(`
+        SELECT credit_limit, used_credits, reserved_credits
+        FROM ai_daily_usage
+        WHERE user_id = ?
+    `, [userId]);
+
+    return rows;
+}
+
+async function getRequestCount(userId) {
+    const [rows] = await pool.execute(`
+        SELECT COUNT(*) AS total
+        FROM ai_generation_requests
+        WHERE user_id = ?
+    `, [userId]);
+
+    return Number(rows[0].total);
+}
+
+
+const {
+    startProcessing,
+    releaseCredits,
+    completeGeneration
+} = require("../models/aiCreditSettlementModel");
+
+
+
+const {
+    createStoryGenerationService
+} = require("../services/ai/storyGenerationService");
+
+function generationRequest(userId, overrides = {}) {
+    return {
+        userId,
+        idempotencyKey: crypto.randomUUID(),
+        input: {
+            storyType: "normal",
+            genre: "fantasy",
+            mood: "happy",
+            length: "short",
+            language: "en",
+            ...overrides
+        }
+    };
+}
+
+function sampleResponse(input) {
+    return {
+        title: "The Hidden Library",
+        description: "Temporary integration test story.",
+        chapterTitle: "The Secret Door",
+        content: "A reader discovers a hidden library.",
+        contextSummary: "The reader finds a secret door.",
+        language: input.language,
+        length: input.length,
+        choices: input.storyType === "interactive"
+            ? [
+                "Open the door",
+                "Call a friend",
+                "Explore the stairs"
+            ]
+            : []
+    };
+}
+
+function makeError(code) {
+    return Object.assign(new Error(code), { code });
+}
+
+function setup(input, overrides = {}) {
+    let providerCalls = 0;
+
+    const service = createStoryGenerationService({
+        getAIConfig: () => ({
+            enabled: true
+        }),
+
+        generateAIText: async () => {
+            providerCalls++;
+
+            return {
+                text: JSON.stringify(
+                    sampleResponse(input)
+                )
+            };
+        },
+
+        ...overrides
+    });
+
+    return {
+        service,
+        providerCalls: () => providerCalls
+    };
+}
+
+async function assertBalance(userId, used, reserved) {
+    const rows = await getUsage(userId);
+
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].used_credits, used);
+    assert.equal(rows[0].reserved_credits, reserved);
+}
+
+async function countStories(userId) {
+    const [rows] = await pool.execute(`
+        SELECT COUNT(*) AS total
+        FROM ai_stories
+        WHERE user_id = ?
+    `, [userId]);
+
+    return Number(rows[0].total);
+}
+
+async function getGenerationRequest(userId, key) {
+    const [rows] = await pool.execute(`
+        SELECT
+            CAST(id AS CHAR) AS id,
+            status,
+            credit_status,
+            failure_code,
+            CAST(story_id AS CHAR) AS story_id,
+            CAST(result_chapter_id AS CHAR) AS chapter_id
+        FROM ai_generation_requests
+        WHERE user_id = ?
+          AND idempotency_key = ?
+    `, [userId, key]);
+
+    assert.equal(rows.length, 1);
+
+    return rows[0];
+}
+
+async function assertSavedStory(userId, result, length) {
+    const [rows] = await pool.execute(`
+        SELECT
+            s.title,
+            s.story_length,
+            s.visibility,
+            c.chapter_number,
+            c.is_ending
+        FROM ai_stories s
+        JOIN story_chapters c
+          ON c.story_id = s.id
+        WHERE s.user_id = ?
+          AND s.id = ?
+          AND c.id = ?
+    `, [
+        userId,
+        result.storyId,
+        result.chapterId
+    ]);
+
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].title, "The Hidden Library");
+    assert.equal(rows[0].story_length, length);
+    assert.equal(rows[0].visibility, "private");
+    assert.equal(rows[0].chapter_number, 1);
+
+    return rows[0];
+}
+
+for (const [length, cost] of [
+    ["short", 1],
+    ["medium", 2],
+    ["long", 3]
+]) {
+    test(`successful ${length} generation charges ${cost} credits`, async () => {
+        const userId = await createUser();
+
+        const req = generationRequest(
+            userId,
+            { length }
+        );
+
+        const ctx = setup(req.input);
+
+        const result =
+            await ctx.service.generateStory(req);
+
+        assert.equal(result.status, "succeeded");
+        assert.equal(result.creditStatus, "charged");
+        assert.equal(result.chargedCredits, cost);
+        assert.equal(ctx.providerCalls(), 1);
+
+        await assertBalance(userId, cost, 0);
+
+        assert.equal(await countStories(userId), 1);
+
+        const saved = await assertSavedStory(
+            userId,
+            result,
+            length
+        );
+
+        assert.equal(Number(saved.is_ending), 1);
+
+        const record = await getGenerationRequest(
+            userId,
+            req.idempotencyKey
+        );
+
+        assert.equal(record.status, "succeeded");
+        assert.equal(record.credit_status, "charged");
+        assert.equal(record.story_id, result.storyId);
+        assert.equal(record.chapter_id, result.chapterId);
+    });
+}
+
+test("interactive generation saves three choices", async () => {
+    const userId = await createUser();
+
+    const req = generationRequest(userId, {
+        storyType: "interactive",
+        length: "medium"
+    });
+
+    const ctx = setup(req.input);
+
+    const result =
+        await ctx.service.generateStory(req);
+
+    assert.equal(result.status, "succeeded");
+    assert.equal(result.chargedCredits, 1);
+
+    await assertBalance(userId, 1, 0);
+
+    const saved = await assertSavedStory(
+        userId,
+        result,
+        "medium"
+    );
+
+    assert.equal(Number(saved.is_ending), 0);
+
+    const [choices] = await pool.execute(`
+        SELECT choice_text, display_order
+        FROM story_choices
+        WHERE story_id = ?
+          AND chapter_id = ?
+        ORDER BY display_order
+    `, [result.storyId, result.chapterId]);
+
+    assert.deepEqual(
+        choices.map(row => row.choice_text),
+        sampleResponse(req.input).choices
+    );
+
+    assert.deepEqual(
+        choices.map(row => row.display_order),
+        [1, 2, 3]
+    );
+});
+
+test("provider failure refunds actual reserved credits", async () => {
+    const userId = await createUser();
+    const req = generationRequest(userId);
+
+    const ctx = setup(req.input, {
+        generateAIText: async () => {
+            await assertBalance(userId, 0, 1);
+
+            throw makeError("PROVIDER_TIMEOUT");
+        }
+    });
+
+    const result =
+        await ctx.service.generateStory(req);
+
+    assert.equal(result.status, "failed");
+    assert.equal(result.creditStatus, "released");
+    assert.equal(result.failureCode, "PROVIDER_TIMEOUT");
+    assert.equal(result.refundedCredits, 1);
+
+    await assertBalance(userId, 0, 0);
+
+    assert.equal(await countStories(userId), 0);
+
+    const record = await getGenerationRequest(
+        userId,
+        req.idempotencyKey
+    );
+
+    assert.equal(record.status, "failed");
+    assert.equal(record.credit_status, "released");
+    assert.equal(record.story_id, null);
+});
+
+test("invalid AI response refunds without saving story", async () => {
+    const userId = await createUser();
+    const req = generationRequest(userId);
+
+    const ctx = setup(req.input, {
+        generateAIText: async () => ({
+            text: "Invalid JSON"
+        })
+    });
+
+    const result =
+        await ctx.service.generateStory(req);
+
+    assert.equal(result.failureCode, "INVALID_AI_RESPONSE");
+    assert.equal(result.creditStatus, "released");
+
+    await assertBalance(userId, 0, 0);
+
+    assert.equal(await countStories(userId), 0);
+});
+
+test("duplicate successful request is charged only once", async () => {
+    const userId = await createUser();
+    const req = generationRequest(userId);
+    const ctx = setup(req.input);
+
+    const first =
+        await ctx.service.generateStory(req);
+
+    const second =
+        await ctx.service.generateStory(req);
+
+    assert.equal(second.duplicate, true);
+    assert.equal(second.storyId, first.storyId);
+    assert.equal(ctx.providerCalls(), 1);
+
+    await assertBalance(userId, 1, 0);
+
+    assert.equal(await countStories(userId), 1);
+    assert.equal(await getRequestCount(userId), 1);
+});
+
+test("concurrent duplicate requests call AI only once", async () => {
+    const userId = await createUser();
+    const req = generationRequest(userId);
+    const ctx = setup(req.input);
+
+    const results = await Promise.all([
+        ctx.service.generateStory(req),
+        ctx.service.generateStory(req)
+    ]);
+
+    assert.equal(
+        results.filter(result => result.duplicate).length,
+        1
+    );
+
+    assert.equal(ctx.providerCalls(), 1);
+
+    await assertBalance(userId, 1, 0);
+
+    assert.equal(await countStories(userId), 1);
+    assert.equal(await getRequestCount(userId), 1);
+});
+
+test("different concurrent requests cannot both reserve", async () => {
+    const userId = await createUser();
+
+    const first = generationRequest(userId);
+    const second = generationRequest(userId);
+
+    let enterProvider;
+    let releaseProvider;
+
+    const entered = new Promise(resolve => {
+        enterProvider = resolve;
+    });
+
+    const gate = new Promise(resolve => {
+        releaseProvider = resolve;
+    });
+
+    let calls = 0;
+
+    const ctx = setup(first.input, {
+        generateAIText: async () => {
+            calls++;
+            enterProvider();
+
+            await gate;
+
+            return {
+                text: JSON.stringify(
+                    sampleResponse(first.input)
+                )
+            };
+        }
+    });
+
+    const running = ctx.service.generateStory(first);
+
+    try {
+        await Promise.race([
+            entered,
+            running.then(() => {
+                throw new Error(
+                    "Generation finished before provider gate"
+                );
+            })
+        ]);
+
+        await assert.rejects(
+            () => ctx.service.generateStory(second),
+            { code: "AI_GENERATION_IN_PROGRESS" }
+        );
+    } finally {
+        releaseProvider();
+        await running;
+    }
+
+    assert.equal(calls, 1);
+    assert.equal(await getRequestCount(userId), 1);
+
+    await assertBalance(userId, 1, 0);
+});
+
+test("insufficient credits prevent provider invocation", async () => {
+    const userId = await createUser();
+
+    for (const length of [
+        "long", "long", "long", "short"
+    ]) {
+        const req = generationRequest(
+            userId,
+            { length }
+        );
+
+        const ctx = setup(req.input);
+
+        const result =
+            await ctx.service.generateStory(req);
+
+        assert.equal(result.status, "succeeded");
+    }
+
+    await assertBalance(userId, 10, 0);
+
+    const req = generationRequest(userId);
+    const ctx = setup(req.input);
+
+    await assert.rejects(
+        () => ctx.service.generateStory(req),
+        { code: "INSUFFICIENT_AI_CREDITS" }
+    );
+
+    assert.equal(ctx.providerCalls(), 0);
+    assert.equal(await getRequestCount(userId), 4);
+    assert.equal(await countStories(userId), 4);
+
+    await assertBalance(userId, 10, 0);
+});
+
+test("manual retry after failure succeeds with new key", async () => {
+    const userId = await createUser();
+    const first = generationRequest(userId);
+
+    const failing = setup(first.input, {
+        generateAIText: async () => {
+            throw makeError("PROVIDER_TIMEOUT");
+        }
+    });
+
+    const failed =
+        await failing.service.generateStory(first);
+
+    assert.equal(failed.creditStatus, "released");
+
+    await assertBalance(userId, 0, 0);
+
+    const second = generationRequest(userId);
+    const retry = setup(second.input);
+
+    const result =
+        await retry.service.generateStory(second);
+
+    assert.equal(result.status, "succeeded");
+    assert.equal(retry.providerCalls(), 1);
+
+    await assertBalance(userId, 1, 0);
+
+    assert.equal(await countStories(userId), 1);
+    assert.equal(await getRequestCount(userId), 2);
+});
+
+test("expired reservation is released without saving", async () => {
+    const userId = await createUser();
+    const req = generationRequest(userId);
+
+    const ctx = setup(req.input, {
+        generateAIText: async () => {
+            const record = await getGenerationRequest(
+                userId,
+                req.idempotencyKey
+            );
+
+            await pool.execute(`
+                UPDATE ai_generation_requests
+                SET reserved_at =
+                        UTC_TIMESTAMP() - INTERVAL 10 MINUTE,
+                    started_at =
+                        UTC_TIMESTAMP() - INTERVAL 9 MINUTE,
+                    reservation_expires_at =
+                        UTC_TIMESTAMP() - INTERVAL 5 MINUTE
+                WHERE id = ?
+                  AND user_id = ?
+            `, [record.id, userId]);
+
+            return {
+                text: JSON.stringify(
+                    sampleResponse(req.input)
+                )
+            };
+        }
+    });
+
+    const result =
+        await ctx.service.generateStory(req);
+
+    assert.equal(result.failureCode, "RESERVATION_EXPIRED");
+    assert.equal(result.creditStatus, "released");
+
+    await assertBalance(userId, 0, 0);
+
+    assert.equal(await countStories(userId), 0);
+});
+
+test("uncertain settlement preserves reservation", async () => {
+    const userId = await createUser();
+    const req = generationRequest(userId);
+
+    const ctx = setup(req.input, {
+        completeGeneration: async () => {
+            throw makeError("ECONNRESET");
+        }
+    });
+
+    await assert.rejects(
+        () => ctx.service.generateStory(req),
+        { code: "AI_SETTLEMENT_RECONCILIATION_REQUIRED" }
+    );
+
+    const record = await getGenerationRequest(
+        userId,
+        req.idempotencyKey
+    );
+
+    assert.equal(record.status, "processing");
+    assert.equal(record.credit_status, "reserved");
+
+    await assertBalance(userId, 0, 1);
+
+    assert.equal(await countStories(userId), 0);
+
+    // The injected error occurred before settlement.
+    // Refund only after verifying database state.
+    await releaseCredits({
+        userId,
+        requestId: record.id,
+        failureCode: "STORY_SAVE_FAILED"
+    });
+
+    await assertBalance(userId, 0, 0);
+});
+
+test("disabled generation creates no database records", async () => {
+    const userId = await createUser();
+    const req = generationRequest(userId);
+
+    const ctx = setup(req.input, {
+        getAIConfig: () => ({
+            enabled: false
+        })
+    });
+
+    await assert.rejects(
+        () => ctx.service.generateStory(req),
+        { code: "AI_GENERATION_DISABLED" }
+    );
+
+    assert.equal(ctx.providerCalls(), 0);
+    assert.equal(await getRequestCount(userId), 0);
+    assert.equal(await countStories(userId), 0);
+    assert.equal((await getUsage(userId)).length, 0);
+});
+
+test.after(async () => {
+    try {
+        if (safeConnection) {
+            for (const fixture of fixtures) {
+                const connection = await pool.getConnection();
+
+                try {
+                    await connection.beginTransaction();
+
+                    const [users] = await connection.execute(`
+                        SELECT id
+                        FROM users
+                        WHERE id = ?
+                          AND username = ?
+                          AND email = ?
+                        FOR UPDATE
+                    `, [
+                        fixture.userId,
+                        fixture.username,
+                        fixture.email
+                    ]);
+
+                    if (users.length === 1) {
+                        await connection.execute(`
+                            DELETE FROM ai_generation_requests
+                            WHERE user_id = ?
+                        `, [fixture.userId]);
+
+                        await connection.execute(`
+                            DELETE FROM story_choices
+                            WHERE story_id IN (
+                                SELECT id FROM ai_stories
+                                WHERE user_id = ?
+                            )
+                        `, [fixture.userId]);
+
+                        await connection.execute(`
+                            DELETE FROM story_chapters
+                            WHERE story_id IN (
+                                SELECT id FROM ai_stories
+                                WHERE user_id = ?
+                            )
+                        `, [fixture.userId]);
+
+                        await connection.execute(`
+                            DELETE FROM ai_stories
+                            WHERE user_id = ?
+                        `, [fixture.userId]);
+
+                        await connection.execute(`
+                            DELETE FROM ai_daily_usage
+                            WHERE user_id = ?
+                        `, [fixture.userId]);
+
+                        await connection.execute(`
+                            DELETE FROM users
+                            WHERE id = ?
+                              AND username = ?
+                              AND email = ?
+                        `, [
+                            fixture.userId,
+                            fixture.username,
+                            fixture.email
+                        ]);
+                    }
+
+                    await connection.commit();
+
+                } catch (error) {
+                    await connection.rollback();
+                    throw error;
+
+                } finally {
+                    connection.release();
+                }
+            }
+        }
+    } finally {
+        await pool.end();
+    }
+});
+
+
+
+
