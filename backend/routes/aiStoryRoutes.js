@@ -40,6 +40,8 @@ router.use((req, res, next) => {
 
 router.use(authenticate);
 
+router.use("/reading", require("./storyReadingRoutes"));
+
 router.post(
     "/stories/preview",
     previewLimiter,

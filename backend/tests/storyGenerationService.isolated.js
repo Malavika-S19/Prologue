@@ -718,6 +718,16 @@ test.after(async () => {
 
                     if (users.length === 1) {
                         await connection.execute(`
+                            DELETE FROM story_reading_history
+                            WHERE user_id = ?
+                        `, [fixture.userId]);
+
+                        await connection.execute(`
+                            DELETE FROM story_reading_progress
+                            WHERE user_id = ?
+                        `, [fixture.userId]);
+
+                        await connection.execute(`
                             DELETE FROM user_sessions
                             WHERE user_id = ?
                         `, [fixture.userId]);
@@ -2163,4 +2173,500 @@ test.after(async () => {
     }
 });
 
+
+
+test("Reading library integration: complete reading workflow", async () => {
+    const { userId, storyId, chapterId } =
+        await createInteractiveFixture();
+
+    const {
+        startReading,
+        saveReading
+    } = require("../models/storyReadingModel");
+
+    const {
+        listReadingStories,
+        listReadingHistory,
+        getResumePosition
+    } = require("../models/storyReadingQueryModel");
+
+    const started = await startReading({
+        userId, storyId, chapterId
+    });
+
+    assert.equal(started.readingPosition, 0);
+    assert.equal(started.resumed, false);
+
+    const repeated = await startReading({
+        userId, storyId, chapterId
+    });
+
+    assert.equal(repeated.sessionId, started.sessionId);
+    assert.equal(repeated.resumed, true);
+
+    const updated = await saveReading({
+        userId,
+        sessionId: started.sessionId,
+        position: 45.25
+    });
+
+    assert.equal(updated.readingPosition, 45.25);
+    assert.equal(updated.chapterCompleted, false);
+
+    const resume = await getResumePosition(
+        userId, storyId
+    );
+
+    assert.equal(resume.chapterId, chapterId);
+    assert.equal(resume.readingPosition, 45.25);
+
+    const current = await listReadingStories(
+        userId, false
+    );
+
+    assert.equal(current.stories.length, 1);
+    assert.equal(current.stories[0].storyId, storyId);
+
+    const finished = await saveReading({
+        userId,
+        sessionId: started.sessionId,
+        position: 100,
+        finish: true
+    });
+
+    assert.equal(finished.chapterCompleted, true);
+    assert.equal(finished.sessionClosed, true);
+    assert.equal(finished.endingCompleted, false);
+
+    const history = await listReadingHistory(userId);
+
+    assert.equal(history.history.length, 1);
+    assert.equal(history.history[0].startPosition, 0);
+    assert.equal(history.history[0].endPosition, 100);
+    assert.equal(history.history[0].sessionClosed, true);
+
+    await assert.rejects(
+        saveReading({
+            userId,
+            sessionId: started.sessionId,
+            position: 50
+        }),
+        { code: "READING_SESSION_CLOSED" }
+    );
+
+    const revisited = await startReading({
+        userId, storyId, chapterId
+    });
+
+    assert.notEqual(
+        revisited.sessionId, started.sessionId
+    );
+
+    assert.equal(revisited.readingPosition, 100);
+
+    const reread = await saveReading({
+        userId,
+        sessionId: revisited.sessionId,
+        position: 20,
+        finish: true
+    });
+
+    assert.equal(reread.readingPosition, 100);
+    assert.equal(reread.chapterCompleted, true);
+
+    await assertBalance(userId, 1, 0);
+});
+
+test("Reading library integration: completed normal story", async () => {
+    const userId = await createUser();
+    const request = generationRequest(userId);
+    const { service } = setup(request.input);
+
+    const generated = await service.generateStory(request);
+
+    assert.equal(generated.status, "succeeded");
+
+    const { storyId, chapterId } = generated;
+
+    const {
+        startReading,
+        saveReading
+    } = require("../models/storyReadingModel");
+
+    const {
+        listReadingStories
+    } = require("../models/storyReadingQueryModel");
+
+    const started = await startReading({
+        userId, storyId, chapterId
+    });
+
+    const result = await saveReading({
+        userId,
+        sessionId: started.sessionId,
+        position: 100,
+        finish: true
+    });
+
+    assert.equal(result.endingCompleted, true);
+
+    const completed = await listReadingStories(
+        userId, true
+    );
+
+    assert.equal(completed.stories.length, 1);
+    assert.equal(completed.stories[0].storyId, storyId);
+    assert.equal(completed.stories[0].storyCompleted, true);
+    assert.ok(completed.stories[0].completedAt);
+
+    const current = await listReadingStories(
+        userId, false
+    );
+
+    assert.equal(current.stories.length, 0);
+
+    await assertBalance(userId, 1, 0);
+});
+
+test("Reading library integration: private story protection", async () => {
+    const { userId, storyId, chapterId } =
+        await createInteractiveFixture();
+
+    const otherUser = await createUser();
+
+    const {
+        startReading,
+        saveReading
+    } = require("../models/storyReadingModel");
+
+    const {
+        getResumePosition,
+        listReadingHistory,
+        listReadingStories
+    } = require("../models/storyReadingQueryModel");
+
+    const started = await startReading({
+        userId, storyId, chapterId
+    });
+
+    await assert.rejects(
+        startReading({
+            userId: otherUser,
+            storyId,
+            chapterId
+        }),
+        { code: "READING_CHAPTER_NOT_FOUND" }
+    );
+
+    await assert.rejects(
+        saveReading({
+            userId: otherUser,
+            sessionId: started.sessionId,
+            position: 100
+        }),
+        { code: "READING_SESSION_NOT_FOUND" }
+    );
+
+    assert.equal(
+        await getResumePosition(otherUser, storyId),
+        null
+    );
+
+    const history = await listReadingHistory(otherUser);
+    assert.equal(history.history.length, 0);
+
+    const current = await listReadingStories(
+        otherUser, false
+    );
+
+    assert.equal(current.stories.length, 0);
+});
+
+test("Reading library integration: invalid progress rejected", async () => {
+    const { userId, storyId, chapterId } =
+        await createInteractiveFixture();
+
+    const {
+        startReading,
+        saveReading
+    } = require("../models/storyReadingModel");
+
+    const started = await startReading({
+        userId, storyId, chapterId
+    });
+
+    for (const position of [-1, 101, "50", 12.345]) {
+        await assert.rejects(
+            saveReading({
+                userId,
+                sessionId: started.sessionId,
+                position
+            }),
+            { code: "INVALID_READING_INPUT" }
+        );
+    }
+});
+
+
+test("Reading HTTP integration: authentication required", async () => {
+    const response = await aiApiRequest(
+        "/reading/current"
+    );
+
+    assert.equal(response.status, 401);
+});
+
+test("Reading HTTP integration: complete API workflow", async () => {
+    const { userId, storyId, chapterId } =
+        await createInteractiveFixture();
+
+    const cookie = await createApiCookie(userId);
+
+    const started = await aiApiRequest(
+        "/reading/start",
+        {
+            cookie,
+            method: "POST",
+            body: { storyId, chapterId }
+        }
+    );
+
+    assert.equal(started.status, 201);
+
+    const sessionId = started.body.sessionId;
+
+    assert.ok(sessionId);
+
+    const progress = await aiApiRequest(
+        "/reading/progress",
+        {
+            cookie,
+            method: "PUT",
+            body: {
+                sessionId,
+                position: 65.5
+            }
+        }
+    );
+
+    assert.equal(progress.status, 200);
+    assert.equal(progress.body.readingPosition, 65.5);
+
+    const resume = await aiApiRequest(
+        "/reading/resume/" + storyId,
+        { cookie }
+    );
+
+    assert.equal(resume.status, 200);
+    assert.equal(resume.body.readingPosition, 65.5);
+
+    const current = await aiApiRequest(
+        "/reading/current",
+        { cookie }
+    );
+
+    assert.equal(current.status, 200);
+    assert.equal(current.body.stories.length, 1);
+
+    const finished = await aiApiRequest(
+        "/reading/finish",
+        {
+            cookie,
+            method: "POST",
+            body: {
+                sessionId,
+                position: 100
+            }
+        }
+    );
+
+    assert.equal(finished.status, 200);
+    assert.equal(finished.body.chapterCompleted, true);
+    assert.equal(finished.body.sessionClosed, true);
+
+    const history = await aiApiRequest(
+        "/reading/history",
+        { cookie }
+    );
+
+    assert.equal(history.status, 200);
+    assert.equal(history.body.history.length, 1);
+    assert.equal(history.body.history[0].endPosition, 100);
+
+    const completed = await aiApiRequest(
+        "/reading/completed",
+        { cookie }
+    );
+
+    assert.equal(completed.status, 200);
+    assert.equal(completed.body.stories.length, 0);
+
+    await assertBalance(userId, 1, 0);
+});
+
+test("Reading HTTP integration: rejects injected identity", async () => {
+    const { userId, storyId, chapterId } =
+        await createInteractiveFixture();
+
+    const cookie = await createApiCookie(userId);
+
+    const response = await aiApiRequest(
+        "/reading/start",
+        {
+            cookie,
+            method: "POST",
+            body: {
+                storyId,
+                chapterId,
+                userId: "1"
+            }
+        }
+    );
+
+    assert.equal(response.status, 400);
+});
+
+test("Reading HTTP integration: rejects untrusted origin", async () => {
+    const { userId, storyId, chapterId } =
+        await createInteractiveFixture();
+
+    const cookie = await createApiCookie(userId);
+
+    const response = await aiApiRequest(
+        "/reading/start",
+        {
+            cookie,
+            method: "POST",
+            origin: "https://untrusted.example",
+            body: { storyId, chapterId }
+        }
+    );
+
+    assert.equal(response.status, 403);
+});
+
+test("Reading HTTP integration: prevents cross-user access", async () => {
+    const { userId, storyId, chapterId } =
+        await createInteractiveFixture();
+
+    const otherUser = await createUser();
+
+    const ownerCookie = await createApiCookie(userId);
+    const otherCookie = await createApiCookie(otherUser);
+
+    const started = await aiApiRequest(
+        "/reading/start",
+        {
+            cookie: ownerCookie,
+            method: "POST",
+            body: { storyId, chapterId }
+        }
+    );
+
+    assert.equal(started.status, 201);
+
+    const response = await aiApiRequest(
+        "/reading/progress",
+        {
+            cookie: otherCookie,
+            method: "PUT",
+            body: {
+                sessionId: started.body.sessionId,
+                position: 100
+            }
+        }
+    );
+
+    assert.equal(response.status, 404);
+
+    const resume = await aiApiRequest(
+        "/reading/resume/" + storyId,
+        { cookie: otherCookie }
+    );
+
+    assert.equal(resume.status, 404);
+});
+
+test("Reading HTTP integration: rejects invalid pagination", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const response = await aiApiRequest(
+        "/reading/history?page=0",
+        { cookie }
+    );
+
+    assert.equal(response.status, 400);
+});
+
+
+test("Reading library integration: resume follows reopened chapter", async () => {
+    const { userId, storyId, chapterId } =
+        await createInteractiveFixture();
+
+    const {
+        startReading,
+        saveReading
+    } = require("../models/storyReadingModel");
+
+    const {
+        getResumePosition
+    } = require("../models/storyReadingQueryModel");
+
+    const choices = await continuationChoices(
+        storyId, chapterId
+    );
+
+    const { service } = continuationSetup();
+
+    const generated = await service.continueStory(
+        continuationRequest(
+            { userId, storyId, chapterId },
+            choices[0].id
+        )
+    );
+
+    assert.equal(generated.status, "succeeded");
+
+    const nextChapterId = generated.chapterId;
+
+    const first = await startReading({
+        userId, storyId, chapterId
+    });
+
+    await saveReading({
+        userId,
+        sessionId: first.sessionId,
+        position: 35
+    });
+
+    await startReading({
+        userId,
+        storyId,
+        chapterId: nextChapterId
+    });
+
+    let resume = await getResumePosition(
+        userId, storyId
+    );
+
+    assert.equal(resume.chapterId, nextChapterId);
+
+    const reopened = await startReading({
+        userId, storyId, chapterId
+    });
+
+    assert.equal(reopened.sessionId, first.sessionId);
+    assert.equal(reopened.resumed, true);
+    assert.equal(reopened.readingPosition, 35);
+
+    resume = await getResumePosition(
+        userId, storyId
+    );
+
+    assert.equal(resume.chapterId, chapterId);
+    assert.equal(resume.readingPosition, 35);
+
+    await assertBalance(userId, 2, 0);
+});
 

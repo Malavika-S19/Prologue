@@ -26,8 +26,8 @@ CREATE TABLE IF NOT EXISTS story_reading_progress (
 
     completed_at DATETIME NULL,
 
-    last_read_at DATETIME NOT NULL
-        DEFAULT CURRENT_TIMESTAMP,
+    last_read_at DATETIME(6) NOT NULL
+        DEFAULT CURRENT_TIMESTAMP(6),
 
     created_at TIMESTAMP NOT NULL
         DEFAULT CURRENT_TIMESTAMP,
