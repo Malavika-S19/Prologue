@@ -116,6 +116,36 @@ function buildStoryPrompt(input) {
     });
 }
 
+function buildConfirmedStoryPrompt(preferences) {
+    const {
+        normalizeConfirmedInput
+    } = require("./storyRequestIdentity");
+
+    const confirmed = normalizeConfirmedInput({
+        storyType: preferences.storyType,
+        genre: preferences.genre,
+        mood: preferences.mood,
+        length: preferences.length,
+        language: preferences.language,
+        title: preferences.title,
+        customPrompt: preferences.customPrompt,
+        surpriseMe: false
+    });
+
+    return buildStoryPrompt({
+        storyType: confirmed.storyType,
+        genre: confirmed.genre,
+        mood: confirmed.mood,
+        length: confirmed.length,
+        language: confirmed.language,
+        title: confirmed.title,
+        customPrompt: confirmed.customPrompt,
+        surpriseMe: false
+    });
+}
+
 module.exports = {
-    buildStoryPrompt
+    buildStoryPrompt,
+    buildConfirmedStoryPrompt
 };
+
