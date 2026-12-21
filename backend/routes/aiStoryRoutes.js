@@ -42,6 +42,8 @@ router.use(authenticate);
 
 router.use("/reading", require("./storyReadingRoutes"));
 
+router.use("/library", require("./storyLibraryRoutes"));
+
 router.post(
     "/stories/preview",
     previewLimiter,

@@ -2670,3 +2670,456 @@ test("Reading library integration: resume follows reopened chapter", async () =>
     await assertBalance(userId, 2, 0);
 });
 
+
+const libraryBookmarks = require(
+    "../models/storyBookmarkModel"
+);
+
+const libraryCollections = require(
+    "../models/storyCollectionModel"
+);
+
+const libraryQueries = require(
+    "../models/storyCollectionQueryModel"
+);
+
+test("Library integration: bookmark lifecycle", async () => {
+    const { userId, storyId } =
+        await createInteractiveFixture();
+
+    const first = await libraryBookmarks.addBookmark(
+        userId, storyId
+    );
+
+    assert.equal(first.created, true);
+    assert.equal(first.saved, true);
+
+    const duplicate = await libraryBookmarks.addBookmark(
+        userId, storyId
+    );
+
+    assert.equal(duplicate.created, false);
+    assert.equal(
+        duplicate.bookmarkId,
+        first.bookmarkId
+    );
+
+    const list = await libraryBookmarks.listBookmarks(
+        userId
+    );
+
+    assert.equal(list.stories.length, 1);
+    assert.equal(list.stories[0].storyId, storyId);
+
+    const removed = await libraryBookmarks.removeBookmark(
+        userId, storyId
+    );
+
+    assert.equal(removed.removed, true);
+
+    const empty = await libraryBookmarks.listBookmarks(
+        userId
+    );
+
+    assert.equal(empty.stories.length, 0);
+
+    await assertBalance(userId, 1, 0);
+});
+
+test("Library integration: rejects foreign private story", async () => {
+    const { storyId } = await createInteractiveFixture();
+    const otherUser = await createUser();
+
+    await assert.rejects(
+        libraryBookmarks.addBookmark(otherUser, storyId),
+        { code: "LIBRARY_STORY_NOT_FOUND" }
+    );
+});
+
+test("Library integration: collection lifecycle", async () => {
+    const { userId, storyId } =
+        await createInteractiveFixture();
+
+    const collection = await libraryCollections.createCollection(
+        userId,
+        {
+            name: "Fantasy",
+            description: "Favourite stories"
+        }
+    );
+
+    const collectionId = collection.collectionId;
+
+    const added = await libraryCollections.addStory(
+        userId, collectionId, storyId
+    );
+
+    assert.equal(added.created, true);
+
+    const duplicate = await libraryCollections.addStory(
+        userId, collectionId, storyId
+    );
+
+    assert.equal(duplicate.created, false);
+
+    const list = await libraryQueries.listCollections(
+        userId
+    );
+
+    assert.equal(list.collections.length, 1);
+    assert.equal(list.collections[0].storyCount, 1);
+
+    const details = await libraryQueries.getCollection(
+        userId, collectionId
+    );
+
+    assert.equal(details.stories.length, 1);
+    assert.equal(details.stories[0].storyId, storyId);
+
+    const updated = await libraryCollections.updateCollection(
+        userId,
+        collectionId,
+        { name: "Adventure" }
+    );
+
+    assert.equal(updated.name, "Adventure");
+    assert.equal(updated.description, null);
+
+    const removed = await libraryCollections.removeStory(
+        userId, collectionId, storyId
+    );
+
+    assert.equal(removed.removed, true);
+
+    const empty = await libraryQueries.getCollection(
+        userId, collectionId
+    );
+
+    assert.equal(empty.stories.length, 0);
+
+    await libraryCollections.deleteCollection(
+        userId, collectionId
+    );
+
+    await assert.rejects(
+        libraryQueries.getCollection(userId, collectionId),
+        { code: "COLLECTION_NOT_FOUND" }
+    );
+
+    assert.equal(await countStories(userId), 1);
+    await assertBalance(userId, 1, 0);
+});
+
+test("Library integration: duplicate collection names", async () => {
+    const userId = await createUser();
+
+    await libraryCollections.createCollection(
+        userId, { name: "Fantasy" }
+    );
+
+    await assert.rejects(
+        libraryCollections.createCollection(
+            userId, { name: "Fantasy" }
+        ),
+        { code: "COLLECTION_NAME_EXISTS" }
+    );
+});
+
+test("Library integration: collection ownership protection", async () => {
+    const { userId, storyId } =
+        await createInteractiveFixture();
+
+    const otherUser = await createUser();
+
+    const { collectionId } =
+        await libraryCollections.createCollection(
+            userId, { name: "Private collection" }
+        );
+
+    const expected = {
+        code: "COLLECTION_NOT_FOUND"
+    };
+
+    await assert.rejects(
+        libraryQueries.getCollection(
+            otherUser, collectionId
+        ),
+        expected
+    );
+
+    await assert.rejects(
+        libraryCollections.updateCollection(
+            otherUser,
+            collectionId,
+            { name: "Unauthorized change" }
+        ),
+        expected
+    );
+
+    await assert.rejects(
+        libraryCollections.deleteCollection(
+            otherUser, collectionId
+        ),
+        expected
+    );
+
+    await assert.rejects(
+        libraryCollections.addStory(
+            otherUser, collectionId, storyId
+        ),
+        expected
+    );
+
+    await assert.rejects(
+        libraryCollections.removeStory(
+            otherUser, collectionId, storyId
+        ),
+        expected
+    );
+});
+
+test("Library integration: rejects foreign story in collection", async () => {
+    const { storyId } = await createInteractiveFixture();
+    const userId = await createUser();
+
+    const { collectionId } =
+        await libraryCollections.createCollection(
+            userId, { name: "My collection" }
+        );
+
+    await assert.rejects(
+        libraryCollections.addStory(
+            userId, collectionId, storyId
+        ),
+        { code: "LIBRARY_STORY_NOT_FOUND" }
+    );
+});
+
+test("Library integration: collection deletion preserves stories", async () => {
+    const { userId, storyId } =
+        await createInteractiveFixture();
+
+    await libraryBookmarks.addBookmark(
+        userId, storyId
+    );
+
+    const { collectionId } =
+        await libraryCollections.createCollection(
+            userId, { name: "Temporary collection" }
+        );
+
+    await libraryCollections.addStory(
+        userId, collectionId, storyId
+    );
+
+    await libraryCollections.deleteCollection(
+        userId, collectionId
+    );
+
+    const [rows] = await pool.execute(`
+        SELECT COUNT(*) AS total
+        FROM story_collection_items
+        WHERE collection_id = ?
+    `, [collectionId]);
+
+    assert.equal(Number(rows[0].total), 0);
+    assert.equal(await countStories(userId), 1);
+
+    const bookmarks = await libraryBookmarks.listBookmarks(
+        userId
+    );
+
+    assert.equal(bookmarks.stories.length, 1);
+});
+
+
+test("Library HTTP integration: requires authentication", async () => {
+    const result = await aiApiRequest(
+        "/library/bookmarks"
+    );
+
+    assert.equal(result.status, 401);
+});
+
+test("Library HTTP integration: bookmark lifecycle", async () => {
+    const { userId, storyId } =
+        await createInteractiveFixture();
+
+    const cookie = await createApiCookie(userId);
+
+    const saved = await aiApiRequest(
+        "/library/bookmarks",
+        {
+            cookie,
+            method: "POST",
+            body: { storyId }
+        }
+    );
+
+    assert.equal(saved.status, 201);
+
+    const duplicate = await aiApiRequest(
+        "/library/bookmarks",
+        {
+            cookie,
+            method: "POST",
+            body: { storyId }
+        }
+    );
+
+    assert.equal(duplicate.status, 200);
+
+    const list = await aiApiRequest(
+        "/library/bookmarks", { cookie }
+    );
+
+    assert.equal(list.status, 200);
+    assert.equal(list.body.stories.length, 1);
+
+    const removed = await aiApiRequest(
+        "/library/bookmarks/" + storyId,
+        { cookie, method: "DELETE" }
+    );
+
+    assert.equal(removed.status, 200);
+    assert.equal(removed.body.removed, true);
+});
+
+test("Library HTTP integration: collection lifecycle", async () => {
+    const { userId, storyId } =
+        await createInteractiveFixture();
+
+    const cookie = await createApiCookie(userId);
+
+    const created = await aiApiRequest(
+        "/library/collections",
+        {
+            cookie,
+            method: "POST",
+            body: { name: "Fantasy" }
+        }
+    );
+
+    assert.equal(created.status, 201);
+
+    const path = "/library/collections/" +
+        created.body.collectionId;
+
+    const added = await aiApiRequest(
+        path + "/stories",
+        {
+            cookie,
+            method: "POST",
+            body: { storyId }
+        }
+    );
+
+    assert.equal(added.status, 201);
+
+    const details = await aiApiRequest(
+        path, { cookie }
+    );
+
+    assert.equal(details.status, 200);
+    assert.equal(details.body.stories.length, 1);
+
+    const updated = await aiApiRequest(
+        path,
+        {
+            cookie,
+            method: "PUT",
+            body: { name: "Adventure" }
+        }
+    );
+
+    assert.equal(updated.status, 200);
+
+    const list = await aiApiRequest(
+        "/library/collections", { cookie }
+    );
+
+    assert.equal(list.status, 200);
+    assert.equal(list.body.collections[0].name, "Adventure");
+
+    const removed = await aiApiRequest(
+        path + "/stories/" + storyId,
+        { cookie, method: "DELETE" }
+    );
+
+    assert.equal(removed.status, 200);
+
+    const deleted = await aiApiRequest(
+        path,
+        { cookie, method: "DELETE" }
+    );
+
+    assert.equal(deleted.status, 200);
+});
+
+test("Library HTTP integration: rejects injected user ID", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/library/collections",
+        {
+            cookie,
+            method: "POST",
+            body: {
+                name: "Invalid",
+                userId: "1"
+            }
+        }
+    );
+
+    assert.equal(result.status, 400);
+});
+
+test("Library HTTP integration: rejects untrusted origin", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/library/collections",
+        {
+            cookie,
+            method: "POST",
+            origin: "https://untrusted.example",
+            body: { name: "Invalid" }
+        }
+    );
+
+    assert.equal(result.status, 403);
+});
+
+test("Library HTTP integration: rejects foreign collection", async () => {
+    const owner = await createUser();
+    const otherUser = await createUser();
+
+    const { collectionId } =
+        await libraryCollections.createCollection(
+            owner, { name: "Private" }
+        );
+
+    const cookie = await createApiCookie(otherUser);
+
+    const result = await aiApiRequest(
+        "/library/collections/" + collectionId,
+        { cookie }
+    );
+
+    assert.equal(result.status, 404);
+});
+
+test("Library HTTP integration: rejects invalid pagination", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/library/bookmarks?page=0",
+        { cookie }
+    );
+
+    assert.equal(result.status, 400);
+});
+
