@@ -1,0 +1,324 @@
+﻿"use strict";
+
+const {
+    getAIConfig
+} = require("../../config/aiConfig");
+
+const {
+    validateUserId,
+    reserveCredits
+} = require("../../models/aiCreditTransactionModel");
+
+const {
+    startProcessing,
+    completeGeneration,
+    releaseCredits
+} = require("../../models/aiCreditSettlementModel");
+
+const {
+    generateAIText
+} = require("./aiProviderService");
+
+const {
+    createStoryRequestIdentity
+} = require("./storyRequestIdentity");
+
+const {
+    buildConfirmedStoryPrompt
+} = require("./storyPromptBuilder");
+
+const {
+    validateStoryResponse
+} = require("./storyResponseValidator");
+
+class StoryGenerationError extends Error {
+    constructor(code, requestId = null) {
+        super(code);
+        this.name = "StoryGenerationError";
+        this.code = code;
+        this.requestId = requestId;
+    }
+}
+
+function mapProviderFailure(error) {
+    switch (error?.code) {
+        case "PROVIDER_TIMEOUT":
+            return "PROVIDER_TIMEOUT";
+
+        case "RATE_LIMITED":
+            return "RATE_LIMITED";
+
+        case "SAFETY_REFUSAL":
+            return "SAFETY_REFUSAL";
+
+        case "INVALID_PROVIDER_RESPONSE":
+        case "INVALID_AI_RESPONSE":
+            return "INVALID_AI_RESPONSE";
+
+        default:
+            return "PROVIDER_FAILED";
+    }
+}
+
+function createStoryGenerationService(
+    dependencies = {}
+) {
+    const deps = {
+        getAIConfig,
+        validateUserId,
+        reserveCredits,
+        startProcessing,
+        completeGeneration,
+        releaseCredits,
+        generateAIText,
+        createStoryRequestIdentity,
+        buildConfirmedStoryPrompt,
+        validateStoryResponse,
+        ...dependencies
+    };
+
+    async function refundFailure(
+        userId,
+        requestId,
+        failureCode
+    ) {
+        let result;
+
+        try {
+            result = await deps.releaseCredits({
+                userId,
+                requestId,
+                failureCode
+            });
+        } catch {
+            throw new StoryGenerationError(
+                "AI_SETTLEMENT_RECONCILIATION_REQUIRED",
+                requestId
+            );
+        }
+
+        return {
+            requestId,
+            status: result.status,
+            creditStatus: result.creditStatus,
+            failureCode: result.failureCode,
+            refundedCredits:
+                result.refundedCredits ?? 0
+        };
+    }
+
+    async function generateStory({
+        userId,
+        input,
+        idempotencyKey
+    }) {
+        deps.validateUserId(userId);
+
+        const config = deps.getAIConfig();
+
+        if (!config.enabled) {
+            throw new StoryGenerationError(
+                "AI_GENERATION_DISABLED"
+            );
+        }
+
+        const identity =
+            deps.createStoryRequestIdentity(
+                input,
+                idempotencyKey
+            );
+
+        const builtPrompt =
+            deps.buildConfirmedStoryPrompt(
+                identity.preferences
+            );
+
+        if (
+            builtPrompt.operation !==
+            identity.operation
+        ) {
+            throw new StoryGenerationError(
+                "AI_OPERATION_MISMATCH"
+            );
+        }
+
+        let reservation;
+
+        try {
+            reservation = await deps.reserveCredits({
+                userId,
+                operation: identity.operation,
+                idempotencyKey:
+                    identity.idempotencyKey,
+                requestHash:
+                    identity.requestHash
+            });
+        } catch (error) {
+            throw error;
+        }
+
+        const requestId = reservation.requestId;
+
+        // Existing requests must never trigger
+        // another external AI call.
+        if (!reservation.created) {
+            return {
+                requestId,
+                duplicate: true,
+                status: reservation.status,
+                creditStatus:
+                    reservation.creditStatus,
+                storyId:
+                    reservation.storyId ?? null,
+                chapterId:
+                    reservation.resultChapterId ?? null,
+                failureCode:
+                    reservation.failureCode ?? null
+            };
+        }
+
+        let processing;
+
+        try {
+            processing =
+                await deps.startProcessing({
+                    userId,
+                    requestId
+                });
+        } catch (error) {
+            if (
+                error?.code ===
+                "AI_RESERVATION_EXPIRED"
+            ) {
+                return refundFailure(
+                    userId,
+                    requestId,
+                    "RESERVATION_EXPIRED"
+                );
+            }
+
+            if (
+                error?.code ===
+                "AI_USER_INELIGIBLE"
+            ) {
+                return refundFailure(
+                    userId,
+                    requestId,
+                    "USER_INELIGIBLE"
+                );
+            }
+
+            // The processing transaction outcome
+            // may be uncertain. Do not call AI.
+            throw new StoryGenerationError(
+                "AI_PROCESSING_RECONCILIATION_REQUIRED",
+                requestId
+            );
+        }
+
+        if (!processing.started) {
+            return {
+                requestId,
+                duplicate: true,
+                status: processing.status,
+                creditStatus: "reserved"
+            };
+        }
+
+        let generated;
+
+        try {
+            generated = await deps.generateAIText(
+                builtPrompt.prompt,
+                { config }
+            );
+        } catch (error) {
+            return refundFailure(
+                userId,
+                requestId,
+                mapProviderFailure(error)
+            );
+        }
+
+        let story;
+
+        try {
+            story = deps.validateStoryResponse(
+                generated.text,
+                identity.preferences
+            );
+        } catch {
+            return refundFailure(
+                userId,
+                requestId,
+                "INVALID_AI_RESPONSE"
+            );
+        }
+
+        let settlement;
+
+        try {
+            settlement =
+                await deps.completeGeneration({
+                    userId,
+                    requestId,
+                    story
+                });
+        } catch (error) {
+            if (
+                error?.code ===
+                "AI_RESERVATION_EXPIRED"
+            ) {
+                return refundFailure(
+                    userId,
+                    requestId,
+                    "RESERVATION_EXPIRED"
+                );
+            }
+
+            if (
+                error?.code ===
+                "AI_USER_INELIGIBLE"
+            ) {
+                return refundFailure(
+                    userId,
+                    requestId,
+                    "USER_INELIGIBLE"
+                );
+            }
+
+            // Never blindly refund after an
+            // uncertain database commit.
+            throw new StoryGenerationError(
+                "AI_SETTLEMENT_RECONCILIATION_REQUIRED",
+                requestId
+            );
+        }
+
+        return {
+            requestId,
+            duplicate: !settlement.completed,
+            storyId: settlement.storyId,
+            chapterId: settlement.chapterId,
+            status: settlement.status,
+            creditStatus: settlement.creditStatus,
+            chargedCredits:
+                settlement.chargedCredits ?? 0
+        };
+    }
+
+    return Object.freeze({
+        generateStory
+    });
+}
+
+const defaultService =
+    createStoryGenerationService();
+
+module.exports = {
+    StoryGenerationError,
+    mapProviderFailure,
+    createStoryGenerationService,
+    generateStory:
+        defaultService.generateStory
+};
