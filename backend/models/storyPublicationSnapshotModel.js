@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const { fail } = require("./storyBookmarkModel");
 
@@ -16,6 +16,8 @@ async function createPublicationSnapshot(
             story_type,
             language,
             story_length,
+            genre,
+            mood,
             allow_reader_branching,
             allow_contributions
         )
@@ -26,6 +28,8 @@ async function createPublicationSnapshot(
             story_type,
             language,
             story_length,
+            genre,
+            mood,
             ?,
             ?
         FROM ai_stories

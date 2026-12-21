@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const pool = require("../config/db");
 
@@ -493,6 +493,18 @@ function validateGeneratedStory(story, operation) {
         throw new AICreditError("INVALID_STORY_DATA");
     }
 
+    const { GENRES, MOODS } = require("../services/ai/storyGenerationRules");
+
+    const genre = story.genre ?? null;
+    const mood = story.mood ?? null;
+
+    if (
+        (genre !== null && !GENRES.includes(genre)) ||
+        (mood !== null && !MOODS.includes(mood))
+    ) {
+        throw new AICreditError("INVALID_STORY_DATA");
+    }
+
     const chapterLimits = {
         short: 3,
         medium: 6,
@@ -522,6 +534,8 @@ function validateGeneratedStory(story, operation) {
             ? chapterLimits[length]
             : 1,
         isEnding: !interactive,
+        genre,
+        mood,
         choices: cleanChoices
     };
 }
@@ -877,11 +891,13 @@ async function completeGeneration({
                     story_type,
                     language,
                     story_length,
+                    genre,
+                    mood,
                     visibility,
                     status
                 )
                 VALUES (
-                    ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?,
                     'private', 'active'
                 )
             `, [
@@ -890,7 +906,9 @@ async function completeGeneration({
                 data.description,
                 data.storyType,
                 data.language,
-                data.length
+                data.length,
+                data.genre,
+                data.mood
             ]);
 
             storyId =
@@ -1029,5 +1047,3 @@ module.exports = {
     startProcessing,
     releaseCredits
 };
-
-

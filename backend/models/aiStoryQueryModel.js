@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const pool = require("../config/db");
 
@@ -84,6 +84,8 @@ async function listStories(userId, page = 1) {
             s.story_type AS storyType,
             s.language,
             s.story_length AS length,
+            s.genre,
+            s.mood,
             s.visibility,
             s.created_at AS createdAt,
             s.updated_at AS updatedAt,
@@ -118,6 +120,8 @@ async function getStory(userId, storyId) {
             s.story_type AS storyType,
             s.language,
             s.story_length AS length,
+            s.genre,
+            s.mood,
             s.visibility,
             st.max_chapters AS maxChapters,
             CAST(c.id AS CHAR) AS rootChapterId,

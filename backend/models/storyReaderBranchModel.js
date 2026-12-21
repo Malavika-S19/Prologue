@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const {
     transaction,
@@ -22,6 +22,8 @@ async function createReaderBranch(
                 d.title,
                 d.description,
                 d.language,
+                d.genre,
+                d.mood,
                 d.story_length AS storyLength,
                 d.story_type AS storyType,
                 d.allow_reader_branching AS allowBranching
@@ -129,12 +131,14 @@ async function createReaderBranch(
                 story_type,
                 language,
                 story_length,
+                genre,
+                mood,
                 visibility,
                 status
             )
             VALUES (
                 ?, ?, ?, ?, 'interactive',
-                ?, ?, 'private', 'active'
+                ?, ?, ?, ?, 'private', 'active'
             )
         `, [
             userId,
@@ -142,7 +146,9 @@ async function createReaderBranch(
             source.title,
             source.description,
             source.language,
-            source.storyLength
+            source.storyLength,
+            source.genre,
+            source.mood
         ]);
 
         const storyId = String(story.insertId);

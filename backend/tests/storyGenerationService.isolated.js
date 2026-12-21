@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -5236,3 +5236,389 @@ test("Moderation API: history pagination works", async () => {
     assert.equal(response.status, 200);
 });
 
+const discoveryMetadataQueries =
+    require("../models/storyPublicQueryModel");
+
+const discoveryHomeModel =
+    require("../models/storyDiscoveryModel");
+
+test("Discovery metadata: generation persists preferences", async () => {
+    const userId = await createUser();
+    const req = generationRequest(userId);
+    const { service } = setup(req.input);
+    const result = await service.generateStory(req);
+
+    const [rows] = await pool.execute(
+        "SELECT genre, mood FROM ai_stories WHERE id = ?",
+        [result.storyId]
+    );
+
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].genre, req.input.genre);
+    assert.equal(rows[0].mood, req.input.mood);
+});
+
+test("Discovery metadata: publication preserves preferences", async () => {
+    const fixture = await createNormalPublicationFixture();
+
+    const [rows] = await pool.execute(
+        "SELECT genre, mood FROM story_publication_details WHERE publication_id = ?",
+        [fixture.publicationId]
+    );
+
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].genre, "fantasy");
+    assert.equal(rows[0].mood, "happy");
+});
+
+test("Discovery metadata: approved snapshot remains immutable", async () => {
+    const fixture = await createNormalPublicationFixture();
+
+    await pool.execute(
+        "UPDATE ai_stories SET genre = ?, mood = ? WHERE id = ?",
+        ["mystery", "peaceful", fixture.storyId]
+    );
+
+    const result =
+        await discoveryMetadataQueries.getPublicStory(
+            fixture.storyId
+        );
+
+    assert.equal(result.genre, "fantasy");
+    assert.equal(result.mood, "happy");
+});
+
+test("Discovery metadata: combined filters return matching story", async () => {
+    const fixture = await createNormalPublicationFixture();
+
+    const result =
+        await discoveryMetadataQueries.listPublicStories({
+            genre: "fantasy",
+            mood: "happy",
+            length: "short"
+        });
+
+    assert.ok(result.stories.some(
+        story => story.storyId === fixture.storyId
+    ));
+});
+
+test("Discovery home: approved stories are available", async () => {
+    await createNormalPublicationFixture();
+
+    const result = await discoveryHomeModel.getDiscoveryHome();
+
+    assert.ok(result.storyOfTheDay);
+    assert.ok(Array.isArray(result.latestStories));
+    assert.ok(Array.isArray(result.collections));
+    assert.equal(result.storyOfTheDay.aiGenerated, true);
+});
+
+test("Discovery dashboard: authenticated reader access", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/discovery/dashboard",
+        { cookie }
+    );
+
+    assert.equal(result.status, 200);
+});
+
+const curationTestModel =
+    require("../models/storyCurationModel");
+
+test("Curation: admin can feature and remove a story", async () => {
+    const fixture = await createNormalPublicationFixture();
+
+    try {
+        await curationTestModel.setFeatured(
+            fixture.adminId,
+            fixture.publicationId,
+            { displayOrder: 1 }
+        );
+
+        const stories = await curationTestModel.listFeatured();
+
+        assert.ok(stories.some(
+            story => story.publicationId === fixture.publicationId
+        ));
+    } finally {
+        await curationTestModel.removeFeatured(
+            fixture.adminId,
+            fixture.publicationId
+        );
+    }
+
+    const stories = await curationTestModel.listFeatured();
+
+    assert.ok(!stories.some(
+        story => story.publicationId === fixture.publicationId
+    ));
+});
+
+test("Curation: ordinary reader cannot feature stories", async () => {
+    const fixture = await createNormalPublicationFixture();
+    const readerId = await createUser();
+
+    await assert.rejects(
+        () => curationTestModel.setFeatured(
+            readerId,
+            fixture.publicationId,
+            { displayOrder: 1 }
+        ),
+        { code: "PUBLICATION_MODERATION_FORBIDDEN" }
+    );
+});
+
+test("Curation: pending publication cannot be featured", async () => {
+    const fixture = await createPublicationFixture();
+    const adminId = await createPublicationAdmin();
+
+    await assert.rejects(
+        () => curationTestModel.setFeatured(
+            adminId,
+            fixture.publicationId,
+            { displayOrder: 1 }
+        ),
+        { code: "PUBLICATION_NOT_FOUND" }
+    );
+});
+
+test("Curation: hidden story excluded from featured results", async () => {
+    const fixture = await createNormalPublicationFixture();
+
+    try {
+        await curationTestModel.setFeatured(
+            fixture.adminId,
+            fixture.publicationId,
+            { displayOrder: 1 }
+        );
+
+        await require("../models/storyModerationModel")
+            .moderatePublication(
+                fixture.adminId,
+                fixture.publicationId,
+                { action: "hide", reason: "Integration test" }
+            );
+
+        const stories = await curationTestModel.listFeatured();
+
+        assert.ok(!stories.some(
+            story => story.publicationId === fixture.publicationId
+        ));
+    } finally {
+        await curationTestModel.removeFeatured(
+            fixture.adminId,
+            fixture.publicationId
+        );
+    }
+});
+
+test("Curation: collection lifecycle", async () => {
+    const fixture = await createNormalPublicationFixture();
+
+    const collection = await curationTestModel.createCollection(
+        fixture.adminId,
+        {
+            name: "Test collection " + fixture.publicationId,
+            description: "Temporary integration test"
+        }
+    );
+
+    try {
+        await curationTestModel.addItem(
+            fixture.adminId,
+            collection.collectionId,
+            fixture.publicationId,
+            { displayOrder: 1 }
+        );
+
+        const result = await curationTestModel.getCollection(
+            collection.collectionId
+        );
+
+        assert.equal(result.stories.length, 1);
+        assert.equal(
+            result.stories[0].publicationId,
+            fixture.publicationId
+        );
+
+        await curationTestModel.removeItem(
+            fixture.adminId,
+            collection.collectionId,
+            fixture.publicationId
+        );
+
+        const empty = await curationTestModel.getCollection(
+            collection.collectionId
+        );
+
+        assert.equal(empty.stories.length, 0);
+
+        await curationTestModel.updateCollection(
+            fixture.adminId,
+            collection.collectionId,
+            {
+                name: collection.name,
+                isActive: false
+            }
+        );
+
+        await assert.rejects(
+            () => curationTestModel.getCollection(
+                collection.collectionId
+            ),
+            { code: "PUBLICATION_NOT_FOUND" }
+        );
+    } finally {
+        await curationTestModel.deleteCollection(
+            fixture.adminId,
+            collection.collectionId
+        );
+    }
+});
+
+test("Curation: hidden story excluded from collection", async () => {
+    const fixture = await createNormalPublicationFixture();
+
+    const collection = await curationTestModel.createCollection(
+        fixture.adminId,
+        { name: "Visibility test " + fixture.publicationId }
+    );
+
+    try {
+        await curationTestModel.addItem(
+            fixture.adminId,
+            collection.collectionId,
+            fixture.publicationId,
+            {}
+        );
+
+        await require("../models/storyModerationModel")
+            .moderatePublication(
+                fixture.adminId,
+                fixture.publicationId,
+                { action: "hide", reason: "Integration test" }
+            );
+
+        const result = await curationTestModel.getCollection(
+            collection.collectionId
+        );
+
+        assert.equal(result.stories.length, 0);
+    } finally {
+        await curationTestModel.deleteCollection(
+            fixture.adminId,
+            collection.collectionId
+        );
+    }
+});
+
+test("Curation API: ordinary reader denied admin access", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/curation/admin/collections",
+        { cookie }
+    );
+
+    assert.equal(result.status, 403);
+});
+
+test("Curation API: authenticated featured listing", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/curation/featured",
+        { cookie }
+    );
+
+    assert.equal(result.status, 200);
+    assert.ok(Array.isArray(result.body.stories));
+});
+
+test("Curation API: admin featured listing", async () => {
+    const adminId = await createPublicationAdmin();
+    const cookie = await createApiCookie(adminId);
+
+    const result = await aiApiRequest(
+        "/curation/admin/featured",
+        { cookie }
+    );
+
+    assert.equal(result.status, 200);
+    assert.ok(Array.isArray(result.body.stories));
+});
+
+test("Curation API: admin collection management listing", async () => {
+    const adminId = await createPublicationAdmin();
+    const cookie = await createApiCookie(adminId);
+
+    const result = await aiApiRequest(
+        "/curation/admin/collections",
+        { cookie }
+    );
+
+    assert.equal(result.status, 200);
+    assert.ok(Array.isArray(result.body.collections));
+});
+
+test("Curation API: reader denied featured management", async () => {
+    const userId = await createUser();
+    const cookie = await createApiCookie(userId);
+
+    const result = await aiApiRequest(
+        "/curation/admin/featured",
+        { cookie }
+    );
+
+    assert.equal(result.status, 403);
+});
+
+test("Curation: admin can inspect hidden collection items", async () => {
+    const fixture = await createNormalPublicationFixture();
+
+    const collection = await curationTestModel.createCollection(
+        fixture.adminId,
+        { name: "Admin test " + fixture.publicationId }
+    );
+
+    try {
+        await curationTestModel.addItem(
+            fixture.adminId,
+            collection.collectionId,
+            fixture.publicationId,
+            {}
+        );
+
+        await require("../models/storyModerationModel")
+            .moderatePublication(
+                fixture.adminId,
+                fixture.publicationId,
+                { action: "hide", reason: "Integration test" }
+            );
+
+        const result = await curationTestModel.getAdminCollection(
+            fixture.adminId,
+            collection.collectionId
+        );
+
+        assert.equal(result.stories.length, 1);
+        assert.equal(result.stories[0].status, "hidden");
+
+        const publicResult = await curationTestModel.getCollection(
+            collection.collectionId
+        );
+
+        assert.equal(publicResult.stories.length, 0);
+    } finally {
+        await curationTestModel.deleteCollection(
+            fixture.adminId,
+            collection.collectionId
+        );
+    }
+});

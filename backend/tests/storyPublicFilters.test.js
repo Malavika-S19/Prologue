@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -10,6 +10,8 @@ const {
 test("Public story filters: defaults", () => {
     assert.deepEqual(validatePublicFilters({}), {
         page: 1,
+        genre: null,
+        mood: null,
         storyType: null,
         language: null,
         length: null
@@ -24,6 +26,8 @@ test("Public story filters: valid combination", () => {
         length: "short"
     }), {
         page: 2,
+        genre: null,
+        mood: null,
         storyType: "interactive",
         language: "ml",
         length: "short"
@@ -88,3 +92,59 @@ test("Public story filters: rejects array input", () => {
     );
 });
 
+test("Public story filters: valid genre", () => {
+    const result = validatePublicFilters({
+        genre: "fantasy"
+    });
+    assert.equal(result.genre, "fantasy");
+    assert.equal(result.mood, null);
+});
+
+test("Public story filters: valid mood", () => {
+    const result = validatePublicFilters({
+        mood: "happy"
+    });
+    assert.equal(result.mood, "happy");
+    assert.equal(result.genre, null);
+});
+
+test("Public story filters: combined metadata", () => {
+    assert.deepEqual(validatePublicFilters({
+        genre: "mystery",
+        mood: "mysterious",
+        length: "short"
+    }), {
+        page: 1,
+        genre: "mystery",
+        mood: "mysterious",
+        storyType: null,
+        language: null,
+        length: "short"
+    });
+});
+
+test("Public story filters: invalid genre", () => {
+    assert.equal(
+        validatePublicFilters({ genre: "unknown" }),
+        null
+    );
+});
+
+test("Public story filters: invalid mood", () => {
+    assert.equal(
+        validatePublicFilters({ mood: "unknown" }),
+        null
+    );
+});
+
+test("Public story filters: rejects metadata arrays", () => {
+    assert.equal(
+        validatePublicFilters({ genre: ["fantasy"] }),
+        null
+    );
+
+    assert.equal(
+        validatePublicFilters({ mood: ["happy"] }),
+        null
+    );
+});

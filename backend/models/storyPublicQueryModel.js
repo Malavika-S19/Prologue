@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const pool = require("../config/db");
 
@@ -14,6 +14,11 @@ const {
 
 const PAGE_SIZE = 20;
 
+const {
+    GENRES,
+    MOODS
+} = require("../services/ai/storyGenerationRules");
+
 const PUBLIC_ACCESS = `
     p.status = 'published'
     AND s.visibility = 'public'
@@ -27,7 +32,9 @@ function validatePublicFilters(query) {
         "page",
         "storyType",
         "language",
-        "length"
+        "length",
+        "genre",
+        "mood"
     ])) {
         return null;
     }
@@ -74,8 +81,20 @@ function validatePublicFilters(query) {
         return null;
     }
 
+    const genre = query.genre === undefined ? null : query.genre;
+    const mood = query.mood === undefined ? null : query.mood;
+
+    if (
+        (genre !== null && !GENRES.includes(genre)) ||
+        (mood !== null && !MOODS.includes(mood))
+    ) {
+        return null;
+    }
+
     return {
         page,
+        genre,
+        mood,
         storyType,
         language,
         length
@@ -111,6 +130,8 @@ async function listPublicStories(query = {}) {
             d.story_type AS storyType,
             d.language,
             d.story_length AS storyLength,
+            d.genre,
+            d.mood,
             d.allow_reader_branching AS allowReaderBranching,
             d.allow_contributions AS allowContributions,
             u.username AS authorUsername,
@@ -130,6 +151,8 @@ async function listPublicStories(query = {}) {
           AND (? IS NULL OR d.story_type = ?)
           AND (? IS NULL OR d.language = ?)
           AND (? IS NULL OR d.story_length = ?)
+          AND (? IS NULL OR d.genre = ?)
+          AND (? IS NULL OR d.mood = ?)
         ORDER BY p.published_at DESC, p.id DESC
         LIMIT ? OFFSET ?
     `, [
@@ -139,6 +162,10 @@ async function listPublicStories(query = {}) {
         filters.language,
         filters.length,
         filters.length,
+        filters.genre,
+        filters.genre,
+        filters.mood,
+        filters.mood,
         PAGE_SIZE + 1,
         (filters.page - 1) * PAGE_SIZE
     ]);
@@ -165,6 +192,8 @@ async function getPublicStory(storyId) {
             d.story_type AS storyType,
             d.language,
             d.story_length AS storyLength,
+            d.genre,
+            d.mood,
             d.allow_reader_branching AS allowReaderBranching,
             d.allow_contributions AS allowContributions,
             u.username AS authorUsername,

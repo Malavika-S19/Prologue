@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const {
     getAIConfig
@@ -491,7 +491,12 @@ function createStoryGenerationService(
                 await deps.completeGeneration({
                     userId,
                     requestId,
-                    story, ...(continuation ? { continuation } : {})
+                    story: continuation ? story : {
+                        ...story,
+                        genre: identity.preferences.genre,
+                        mood: identity.preferences.mood
+                    },
+                    ...(continuation ? { continuation } : {})
                 });
         } catch (error) {
             if (
@@ -548,5 +553,3 @@ module.exports = {
         defaultService.generateStory,
     continueStory: defaultService.continueStory
 };
-
-

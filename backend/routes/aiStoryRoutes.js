@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const express = require("express");
 const { rateLimit } = require("express-rate-limit");
@@ -49,6 +49,9 @@ router.use("/reviews", require("./storyReviewRoutes"));
 router.use("/publications", require("./storyPublicationRoutes"));
 
 router.use("/public", require("./storyPublicRoutes"));
+
+router.use("/discovery", require("./storyDiscoveryRoutes"));
+router.use("/curation", require("./storyCurationRoutes"));
 
 router.use("/moderation", require("./storyModerationRoutes"));
 

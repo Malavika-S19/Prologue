@@ -1,4 +1,4 @@
-﻿const test = require("node:test");
+const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 
@@ -46,7 +46,7 @@ test.before(async () => {
         AND TABLE_TYPE = 'BASE TABLE'
     `);
 
-    assert.equal(tables.length, 34);
+    assert.equal(tables.length, 39);
 
     const username =
         "schemaguard_" + crypto.randomBytes(8).toString("hex");
@@ -99,7 +99,7 @@ test("Correct isolated database identity", async () => {
     assert.equal(safeConnection, true);
 });
 
-test("Expanded schema contains 34 tables", async () => {
+test("Expanded schema contains 39 tables", async () => {
     const [rows] = await pool.query(`
         SELECT COUNT(*) AS total
         FROM information_schema.TABLES
@@ -107,7 +107,7 @@ test("Expanded schema contains 34 tables", async () => {
         AND TABLE_TYPE = 'BASE TABLE'
     `);
 
-    assert.equal(Number(rows[0].total), 34);
+    assert.equal(Number(rows[0].total), 39);
 });
 
 test("Permanent deletion remains disabled", async () => {
