@@ -1,29 +1,74 @@
+
 const db = require("../config/db");
 
-// Get all active books
-const getAllBooks = async () => {
-    const [rows] = await db.execute(`
+// Allowed sorting options (prevents unsafe SQL input)
+const SORT_OPTIONS = {
+    newest: "b.created_at DESC",
+    oldest: "b.created_at ASC",
+    title_asc: "b.title ASC",
+    title_desc: "b.title DESC",
+    author_asc: "b.author ASC"
+};
+
+// Get all active books with optional search, category and sorting filters
+const getAllBooks = async (filters = {}) => {
+    const {
+        searchTerm,
+        categoryId,
+        sortBy = "newest"
+    } = filters;
+
+    let query = `
         SELECT
             b.*,
             c.name AS category_name
         FROM books b
         LEFT JOIN categories c ON b.category_id = c.id
         WHERE b.is_active = 1
-        ORDER BY b.created_at DESC
-    `);
+    `;
+
+    const params = [];
+
+    // Search by title, author or ISBN
+    if (searchTerm && searchTerm.trim()) {
+        query += `
+            AND (
+                b.title LIKE ?
+                OR b.author LIKE ?
+                OR b.isbn LIKE ?
+            )
+        `;
+
+        const term = `%${searchTerm.trim()}%`;
+        params.push(term, term, term);
+    }
+
+    // Filter by category
+    if (categoryId !== undefined && categoryId !== null) {
+        query += ` AND b.category_id = ?`;
+        params.push(categoryId);
+    }
+
+    // Apply a safe sorting option
+    const orderBy = SORT_OPTIONS[sortBy] || SORT_OPTIONS.newest;
+    query += ` ORDER BY ${orderBy}`;
+
+    const [rows] = await db.execute(query, params);
 
     return rows;
 };
 
-// Get a single book by ID
+// Get a single active book by ID
 const getBookById = async (id) => {
     const [rows] = await db.execute(
-        `SELECT
+        `
+        SELECT
             b.*,
             c.name AS category_name
-         FROM books b
-         LEFT JOIN categories c ON b.category_id = c.id
-         WHERE b.id = ? AND b.is_active = 1`,
+        FROM books b
+        LEFT JOIN categories c ON b.category_id = c.id
+        WHERE b.id = ? AND b.is_active = 1
+        `,
         [id]
     );
 
@@ -32,22 +77,14 @@ const getBookById = async (id) => {
 
 // Search books by title, author or ISBN
 const searchBooks = async (searchTerm) => {
-    const term = `%${searchTerm}%`;
+    if (!searchTerm || !searchTerm.trim()) {
+        return [];
+    }
 
-    const [rows] = await db.execute(
-        `SELECT *
-         FROM books
-         WHERE is_active = 1
-         AND (
-             title LIKE ?
-             OR author LIKE ?
-             OR isbn LIKE ?
-         )
-         ORDER BY title ASC`,
-        [term, term, term]
-    );
-
-    return rows;
+    return getAllBooks({
+        searchTerm,
+        sortBy: "title_asc"
+    });
 };
 
 // Add a new book
@@ -65,7 +102,8 @@ const createBook = async (book) => {
     } = book;
 
     const [result] = await db.execute(
-        `INSERT INTO books (
+        `
+        INSERT INTO books (
             category_id,
             title,
             author,
@@ -75,17 +113,19 @@ const createBook = async (book) => {
             publication_date,
             cover_image_url,
             page_count
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `,
         [
-            category_id || null,
+            category_id ?? null,
             title,
             author,
-            isbn || null,
-            description || null,
-            publisher || null,
-            publication_date || null,
-            cover_image_url || null,
-            page_count || null
+            isbn ?? null,
+            description ?? null,
+            publisher ?? null,
+            publication_date ?? null,
+            cover_image_url ?? null,
+            page_count ?? null
         ]
     );
 
@@ -107,27 +147,30 @@ const updateBook = async (id, book) => {
     } = book;
 
     const [result] = await db.execute(
-        `UPDATE books
-         SET category_id = ?,
-             title = ?,
-             author = ?,
-             isbn = ?,
-             description = ?,
-             publisher = ?,
-             publication_date = ?,
-             cover_image_url = ?,
-             page_count = ?
-         WHERE id = ? AND is_active = 1`,
+        `
+        UPDATE books
+        SET
+            category_id = ?,
+            title = ?,
+            author = ?,
+            isbn = ?,
+            description = ?,
+            publisher = ?,
+            publication_date = ?,
+            cover_image_url = ?,
+            page_count = ?
+        WHERE id = ? AND is_active = 1
+        `,
         [
-            category_id || null,
+            category_id ?? null,
             title,
             author,
-            isbn || null,
-            description || null,
-            publisher || null,
-            publication_date || null,
-            cover_image_url || null,
-            page_count || null,
+            isbn ?? null,
+            description ?? null,
+            publisher ?? null,
+            publication_date ?? null,
+            cover_image_url ?? null,
+            page_count ?? null,
             id
         ]
     );
@@ -135,12 +178,14 @@ const updateBook = async (id, book) => {
     return result.affectedRows;
 };
 
-// Deactivate a book without deleting its record
+// Soft-delete a book by deactivating it
 const deactivateBook = async (id) => {
     const [result] = await db.execute(
-        `UPDATE books
-         SET is_active = 0
-         WHERE id = ?`,
+        `
+        UPDATE books
+        SET is_active = 0
+        WHERE id = ? AND is_active = 1
+        `,
         [id]
     );
 
