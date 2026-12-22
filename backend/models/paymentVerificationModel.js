@@ -32,8 +32,8 @@ async function lockPayment(
             purpose,
             status
          FROM payment_transactions
-         WHERE id = ?
-           AND membership_id = ?
+         WHERE id = CAST(? AS UNSIGNED)
+           AND membership_id = CAST(? AS UNSIGNED)
          FOR UPDATE`,
         [transactionId, membershipId]
     );
@@ -103,7 +103,7 @@ async function membershipResult(
             start_at AS startAt,
             expires_at AS expiresAt
          FROM memberships
-         WHERE id = ?`,
+         WHERE id = CAST(? AS UNSIGNED)`,
         [membershipId]
     );
 
@@ -200,7 +200,7 @@ async function applyVerifiedPayment(
 
             await connection.execute(
                 `UPDATE memberships
-                 SET plan_id = ?,
+                 SET plan_id = CAST(? AS UNSIGNED),
                      status = 'active',
                      joined_at = UTC_TIMESTAMP(),
                      start_at = UTC_TIMESTAMP(),
@@ -208,7 +208,7 @@ async function applyVerifiedPayment(
                          UTC_TIMESTAMP(),
                          INTERVAL ${interval}
                      )
-                 WHERE id = ?`,
+                 WHERE id = CAST(? AS UNSIGNED)`,
                 [payment.planId, membership.id]
             );
         } else if (payment.purpose === "renewal") {
@@ -242,7 +242,7 @@ async function applyVerifiedPayment(
                         INTERVAL ${interval}
                     )
                  FROM memberships
-                 WHERE id = ?`,
+                 WHERE id = CAST(? AS UNSIGNED)`,
                 [transactionId, membership.id]
             );
 
@@ -251,14 +251,14 @@ async function applyVerifiedPayment(
                  JOIN membership_renewals r
                    ON r.membership_id = m.id
                   AND r.payment_id = ?
-                 SET m.plan_id = ?,
+                 SET m.plan_id = CAST(? AS UNSIGNED),
                      m.status = 'active',
                      m.start_at = GREATEST(
                          r.previous_expires_at,
                          r.renewed_at
                      ),
                      m.expires_at = r.new_expires_at
-                 WHERE m.id = ?`,
+                 WHERE m.id = CAST(? AS UNSIGNED)`,
                 [
                     transactionId,
                     payment.planId,
@@ -275,7 +275,7 @@ async function applyVerifiedPayment(
                  status = 'verified',
                  verified_at = UTC_TIMESTAMP(),
                  applied_at = UTC_TIMESTAMP()
-             WHERE id = ?`,
+             WHERE id = CAST(? AS UNSIGNED)`,
             [
                 verified.paymentId,
                 transactionId

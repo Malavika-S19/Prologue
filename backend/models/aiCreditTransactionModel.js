@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const pool = require("../config/db");
 
@@ -40,7 +40,7 @@ async function recoverExpiredReservations(
             operation,
             credit_cost
         FROM ai_generation_requests
-        WHERE user_id = ?
+        WHERE user_id = CAST(? AS UNSIGNED)
           AND status IN ('reserved', 'processing')
           AND credit_status = 'reserved'
           AND reservation_expires_at <= UTC_TIMESTAMP()
@@ -62,8 +62,8 @@ async function recoverExpiredReservations(
             UPDATE ai_daily_usage
             SET reserved_credits =
                 reserved_credits - ?
-            WHERE id = ?
-              AND user_id = ?
+            WHERE id = CAST(? AS UNSIGNED)
+              AND user_id = CAST(? AS UNSIGNED)
               AND usage_date = ?
               AND reserved_credits >= ?
         `, [
@@ -86,8 +86,8 @@ async function recoverExpiredReservations(
                 credit_status = 'released',
                 failure_code = 'RESERVATION_EXPIRED',
                 completed_at = UTC_TIMESTAMP()
-            WHERE id = ?
-              AND user_id = ?
+            WHERE id = CAST(? AS UNSIGNED)
+              AND user_id = CAST(? AS UNSIGNED)
               AND status IN ('reserved', 'processing')
               AND credit_status = 'reserved'
               AND reservation_expires_at <= UTC_TIMESTAMP()
@@ -133,7 +133,7 @@ async function reserveCreditsOnce({
         const [users] = await connection.execute(`
             SELECT id, status, email_verified_at
             FROM users
-            WHERE id = ?
+            WHERE id = CAST(? AS UNSIGNED)
             FOR UPDATE
         `, [userId]);
 
@@ -164,7 +164,7 @@ async function reserveCreditsOnce({
                 CAST(result_chapter_id AS CHAR) AS result_chapter_id,
                 failure_code
             FROM ai_generation_requests
-            WHERE user_id = ?
+            WHERE user_id = CAST(? AS UNSIGNED)
               AND idempotency_key = ?
             FOR UPDATE
         `, [userId, idempotencyKey]);
@@ -202,7 +202,7 @@ async function reserveCreditsOnce({
         const [active] = await connection.execute(`
             SELECT id
             FROM ai_generation_requests
-            WHERE user_id = ?
+            WHERE user_id = CAST(? AS UNSIGNED)
               AND status IN ('reserved', 'processing')
             LIMIT 1
             FOR UPDATE
@@ -244,7 +244,7 @@ async function reserveCreditsOnce({
                 used_credits,
                 reserved_credits
             FROM ai_daily_usage
-            WHERE user_id = ?
+            WHERE user_id = CAST(? AS UNSIGNED)
               AND usage_date = ?
             FOR UPDATE
         `, [userId, usageDate]);
@@ -267,8 +267,8 @@ async function reserveCreditsOnce({
         const [updated] = await connection.execute(`
             UPDATE ai_daily_usage
             SET reserved_credits = reserved_credits + ?
-            WHERE id = ?
-              AND user_id = ?
+            WHERE id = CAST(? AS UNSIGNED)
+              AND user_id = CAST(? AS UNSIGNED)
               AND usage_date = ?
               AND used_credits + reserved_credits + ?
                   <= credit_limit
@@ -325,7 +325,7 @@ async function reserveCreditsOnce({
         const [requests] = await connection.execute(`
             SELECT CAST(id AS CHAR) AS id
             FROM ai_generation_requests
-            WHERE user_id = ?
+            WHERE user_id = CAST(? AS UNSIGNED)
               AND idempotency_key = ?
         `, [userId, idempotencyKey]);
 

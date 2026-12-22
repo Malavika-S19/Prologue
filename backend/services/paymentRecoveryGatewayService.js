@@ -139,8 +139,30 @@ async function recoverCapturedPayment({
         fail("PAYMENT_RESPONSE_INVALID");
     }
 
+    for (const payment of response.items) {
+        if (
+            !payment ||
+            !validPaymentId(payment.id) ||
+            payment.order_id !== orderId ||
+            payment.amount !== amountMinor ||
+            payment.currency !== currency ||
+            !["created", "authorized", "captured",
+              "failed", "refunded"].includes(payment.status)
+        ) {
+            fail("PAYMENT_RESPONSE_INVALID");
+        }
+
+        if (
+            payment.status === "refunded" ||
+            Number(payment.amount_refunded || 0) > 0 ||
+            payment.refund_status
+        ) {
+            fail("PAYMENT_REFUNDED");
+        }
+    }
+
     if (response.items.some(payment =>
-        payment && payment.status === "authorized"
+        payment && ["created", "authorized"].includes(payment.status)
     )) {
         fail("PAYMENT_AUTHORIZATION_PENDING");
     }
@@ -178,7 +200,7 @@ async function recoverCapturedPayment({
         payment.status !== "captured" ||
         payment.captured !== true
     ) {
-        fail("PAYMENT_NOT_CAPTURED");
+        fail("PAYMENT_DETAILS_MISMATCH");
     }
 
     if (

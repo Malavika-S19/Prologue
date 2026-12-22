@@ -1,4 +1,5 @@
 const pool = require("../config/db");
+const { hasPendingPayment } = require("./accountPaymentProtectionModel");
 
 async function getAccount(userId) {
 
@@ -206,6 +207,11 @@ async function deactivateAccount(
             !rows.length ||
             rows[0].password_hash !== expectedPasswordHash
         ) {
+            await connection.rollback();
+            return false;
+        }
+
+        if (await hasPendingPayment(connection, userId)) {
             await connection.rollback();
             return false;
         }

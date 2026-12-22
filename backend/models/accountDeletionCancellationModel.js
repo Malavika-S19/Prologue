@@ -27,10 +27,10 @@ async function getCancellationAccount(email) {
              WHERE d.user_id = users.id
              AND d.scheduled_at IS NOT NULL
              AND d.cancelled_at IS NULL
-             AND d.delete_after > UTC_TIMESTAMP()
+             AND (d.delete_after > UTC_TIMESTAMP() OR ? = 1)
          )
          LIMIT 1`,
-        [email]
+        [email, process.env.ENABLE_PERMANENT_DELETION !== "true" ? 1 : 0]
     );
 
     return rows[0] || null;
@@ -41,7 +41,7 @@ async function lockEligibleAccount(connection, userId) {
         `SELECT users.id, users.email, users.password_hash
          FROM users
          INNER JOIN roles ON users.role_id = roles.id
-         WHERE users.id = ?
+         WHERE users.id = CAST(? AS UNSIGNED)
          AND users.status = 'deactivated'
          AND users.email_verified_at IS NOT NULL
          AND roles.name = 'user'
@@ -55,7 +55,7 @@ async function lockEligibleAccount(connection, userId) {
         `SELECT id,
                 delete_after > UTC_TIMESTAMP() AS can_cancel
          FROM account_deletion_requests
-         WHERE user_id = ?
+         WHERE user_id = CAST(? AS UNSIGNED)
          AND scheduled_at IS NOT NULL
          AND cancelled_at IS NULL
          ORDER BY id DESC
@@ -64,7 +64,7 @@ async function lockEligibleAccount(connection, userId) {
     );
 
     if (schedules.length !== 1 ||
-        Number(schedules[0].can_cancel) !== 1) {
+        (Number(schedules[0].can_cancel) !== 1 && process.env.ENABLE_PERMANENT_DELETION === "true")) {
         return null;
     }
 
@@ -98,7 +98,7 @@ async function createCancellationRequest(
         const [recent] = await connection.execute(
             `SELECT id
              FROM account_deletion_cancellations
-             WHERE deletion_request_id = ?
+             WHERE deletion_request_id = CAST(? AS UNSIGNED)
              AND created_at >
                  CURRENT_TIMESTAMP - INTERVAL 60 SECOND
              LIMIT 1`,
@@ -113,7 +113,7 @@ async function createCancellationRequest(
         await connection.execute(
             `UPDATE account_deletion_cancellations
              SET invalidated_at = UTC_TIMESTAMP()
-             WHERE deletion_request_id = ?
+             WHERE deletion_request_id = CAST(? AS UNSIGNED)
              AND verified_at IS NULL
              AND invalidated_at IS NULL`,
             [schedule.id]
@@ -175,7 +175,7 @@ async function verifyCancellation(
             `SELECT id, otp_hash, attempts,
                     expires_at <= UTC_TIMESTAMP() AS expired
              FROM account_deletion_cancellations
-             WHERE deletion_request_id = ?
+             WHERE deletion_request_id = CAST(? AS UNSIGNED)
              AND verified_at IS NULL
              AND invalidated_at IS NULL
              ORDER BY id DESC LIMIT 1 FOR UPDATE`,
@@ -202,7 +202,7 @@ async function verifyCancellation(
             await connection.execute(
                 `UPDATE account_deletion_cancellations
                  SET attempts = attempts + 1
-                 WHERE id = ?`,
+                 WHERE id = CAST(? AS UNSIGNED)`,
                 [record.id]
             );
 
@@ -213,10 +213,10 @@ async function verifyCancellation(
         const [cancelled] = await connection.execute(
             `UPDATE account_deletion_requests
              SET cancelled_at = UTC_TIMESTAMP()
-             WHERE id = ?
+             WHERE id = CAST(? AS UNSIGNED)
              AND cancelled_at IS NULL
-             AND delete_after > UTC_TIMESTAMP()`,
-            [schedule.id]
+             AND (delete_after > UTC_TIMESTAMP() OR ? = 1)`,
+            [schedule.id, process.env.ENABLE_PERMANENT_DELETION !== "true" ? 1 : 0]
         );
 
         if (cancelled.affectedRows !== 1) {
@@ -228,21 +228,21 @@ async function verifyCancellation(
             `UPDATE users
              SET status = 'active',
                  deactivated_at = NULL
-             WHERE id = ?`,
+             WHERE id = CAST(? AS UNSIGNED)`,
             [userId]
         );
 
         await connection.execute(
             `UPDATE account_deletion_cancellations
              SET verified_at = UTC_TIMESTAMP()
-             WHERE id = ?`,
+             WHERE id = CAST(? AS UNSIGNED)`,
             [record.id]
         );
 
         await connection.execute(
             `UPDATE account_deletion_cancellations
              SET invalidated_at = UTC_TIMESTAMP()
-             WHERE deletion_request_id = ?
+             WHERE deletion_request_id = CAST(? AS UNSIGNED)
              AND verified_at IS NULL
              AND invalidated_at IS NULL`,
             [schedule.id]
@@ -259,7 +259,7 @@ async function verifyCancellation(
             await connection.execute(
                 `UPDATE ${table}
                  SET invalidated_at = UTC_TIMESTAMP()
-                 WHERE user_id = ?
+                 WHERE user_id = CAST(? AS UNSIGNED)
                  AND verified_at IS NULL
                  AND invalidated_at IS NULL`,
                 [userId]
@@ -269,7 +269,7 @@ async function verifyCancellation(
         await connection.execute(
             `UPDATE password_reset_tokens
              SET invalidated_at = UTC_TIMESTAMP()
-             WHERE user_id = ?
+             WHERE user_id = CAST(? AS UNSIGNED)
              AND used_at IS NULL
              AND invalidated_at IS NULL`,
             [userId]
@@ -278,7 +278,7 @@ async function verifyCancellation(
         await connection.execute(
             `UPDATE user_sessions
              SET revoked_at = UTC_TIMESTAMP()
-             WHERE user_id = ?
+             WHERE user_id = CAST(? AS UNSIGNED)
              AND revoked_at IS NULL`,
             [userId]
         );

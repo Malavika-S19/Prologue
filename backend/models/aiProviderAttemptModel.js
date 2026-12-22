@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const pool = require("../config/db");
 
@@ -221,7 +221,7 @@ async function withLockedRequest(
                 status,
                 email_verified_at
             FROM users
-            WHERE id = ?
+            WHERE id = CAST(? AS UNSIGNED)
             FOR UPDATE
         `, [userId]);
 
@@ -240,8 +240,8 @@ async function withLockedRequest(
                     UTC_TIMESTAMP()
                 ) AS not_expired
             FROM ai_generation_requests
-            WHERE id = ?
-              AND user_id = ?
+            WHERE id = CAST(? AS UNSIGNED)
+              AND user_id = CAST(? AS UNSIGNED)
             FOR UPDATE
         `, [requestId, userId]);
 
@@ -328,7 +328,7 @@ async function startProviderAttempt({
                     status,
                     error_code
                 FROM ai_provider_attempts
-                WHERE request_id = ?
+                WHERE request_id = CAST(? AS UNSIGNED)
                 ORDER BY attempt_number
                 FOR UPDATE
             `, [requestId]);
@@ -443,7 +443,7 @@ async function finishProviderAttempt({
                     CAST(id AS CHAR) AS id,
                     status
                 FROM ai_provider_attempts
-                WHERE request_id = ?
+                WHERE request_id = CAST(? AS UNSIGNED)
                   AND attempt_number = ?
                 FOR UPDATE
             `, [
@@ -473,7 +473,7 @@ async function finishProviderAttempt({
                     http_status = ?,
                     error_code = ?,
                     completed_at = UTC_TIMESTAMP()
-                WHERE id = ?
+                WHERE id = CAST(? AS UNSIGNED)
                   AND status = 'started'
             `, [
                 final.status,

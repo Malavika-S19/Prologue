@@ -300,7 +300,7 @@ for (const [label, changes, code] of [
     [
         "not captured",
         { captured: false },
-        "PAYMENT_NOT_CAPTURED"
+        "PAYMENT_DETAILS_MISMATCH"
     ],
     [
         "refunded",
@@ -359,5 +359,83 @@ test("Production recovery is prohibited", async () => {
         );
     } finally {
         process.env.NODE_ENV = "test";
+    }
+});
+
+for (const [label, entry, code] of [
+    [
+        "null entry",
+        null,
+        "PAYMENT_RESPONSE_INVALID"
+    ],
+    [
+        "unknown status",
+        { ...payment, status: "unknown" },
+        "PAYMENT_RESPONSE_INVALID"
+    ],
+    [
+        "invalid identifier",
+        { ...payment, id: "invalid" },
+        "PAYMENT_RESPONSE_INVALID"
+    ],
+    [
+        "wrong order",
+        { ...payment, order_id: "order_Other123" },
+        "PAYMENT_RESPONSE_INVALID"
+    ],
+    [
+        "wrong amount",
+        { ...payment, amount: 1 },
+        "PAYMENT_RESPONSE_INVALID"
+    ],
+    [
+        "wrong currency",
+        { ...payment, currency: "USD" },
+        "PAYMENT_RESPONSE_INVALID"
+    ],
+    [
+        "refunded payment",
+        { ...payment, status: "refunded" },
+        "PAYMENT_REFUNDED"
+    ],
+    [
+        "partial refund",
+        { ...payment, amount_refunded: 100 },
+        "PAYMENT_REFUNDED"
+    ],
+    [
+        "refund status",
+        { ...payment, refund_status: "partial" },
+        "PAYMENT_REFUNDED"
+    ]
+]) {
+    test("Reject malformed payment list: " + label, async () => {
+        payments = [entry];
+
+        try {
+            await assert.rejects(
+                recoverCapturedPayment(captureInput),
+                { code }
+            );
+        } finally {
+            payments = [payment];
+        }
+    });
+}
+
+test("Created payment prevents another checkout", async () => {
+    payments = [{
+        ...payment,
+        status: "created",
+        captured: false
+    }];
+
+    try {
+        await assert.rejects(
+            recoverCapturedPayment(captureInput),
+            { code: "PAYMENT_AUTHORIZATION_PENDING" }
+        );
+    } finally {
+        payments = [payment];
     }
 });

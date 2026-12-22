@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -722,7 +722,7 @@ test("duplicate interactive choices are rejected", async () => {
     await assertBalance(input.userId, 0, 1);
 });
 
-test("unsupported continuation cannot create new story", async () => {
+test("continuation without required data cannot create new story", async () => {
     const input = await prepare("continue_chapter");
 
     await startProcessing(input);
@@ -732,7 +732,7 @@ test("unsupported continuation cannot create new story", async () => {
             ...input,
             story: sampleStory()
         }),
-        { code: "UNSUPPORTED_SETTLEMENT_OPERATION" }
+        { code: "INVALID_CONTINUATION_DATA" }
     );
 
     assert.equal(await countStories(input.userId), 0);

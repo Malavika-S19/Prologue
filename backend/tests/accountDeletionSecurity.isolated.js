@@ -3,26 +3,33 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const bcrypt = require("bcryptjs");
 
-require("dotenv").config({
-    path: require("path").resolve(__dirname, "../.env"),
-    quiet: true
-});
-
 if (
-    process.env.NODE_ENV === "production" ||
+    process.env.NODE_ENV !== "test" ||
     process.env.DB_HOST !== "localhost" ||
-    process.env.DB_NAME !== "prologue_db"
+    process.env.DB_NAME !== "prologue_test_db" ||
+    process.env.DB_USER !== "prologue_test_app"
 ) {
-    throw new Error("Tests require the local development database.");
+    throw new Error("Isolated test database required.");
 }
 
-process.env.NODE_ENV = "test";
 process.env.EMAIL_MODE = "test";
 process.env.ENABLE_ACCOUNT_CLEANUP = "false";
 process.env.ENABLE_PERMANENT_DELETION = "false";
 process.env.ENABLE_MEDIA_CLEANUP = "false";
+process.env.ENABLE_MEMBERSHIP_REMINDERS = "false";
+process.env.ENABLE_MEMBERSHIP_PAYMENTS = "false";
 
 const pool = require("../config/db");
+
+require("node:test").before(async () => {
+    const [rows] = await pool.query(
+        "SELECT DATABASE() AS db, CURRENT_USER() AS db_user"
+    );
+
+    assert.equal(rows[0].db, "prologue_test_db");
+    assert.equal(rows[0].db_user, "prologue_test_app@localhost");
+});
+
 const deletion = require("../models/accountDeletionModel");
 const cancellation = require("../models/accountDeletionCancellationModel");
 const reactivation = require("../models/reactivationModel");
@@ -316,30 +323,65 @@ test("Concurrent cancellation succeeds only once", async () => {
     );
 });
 
-test("Cancellation is rejected after deletion deadline", async () => {
+test("Expired deletion remains cancellable while worker is disabled", async () => {
     const user = await createUser();
     await scheduleDeletion(user);
-
-    const otp = await createCancellation(user);
 
     await pool.execute(
         `UPDATE account_deletion_requests
          SET scheduled_at = UTC_TIMESTAMP() - INTERVAL 8 DAY,
              delete_after = UTC_TIMESTAMP() - INTERVAL 1 DAY
-         WHERE user_id = ?`,
+         WHERE user_id = CAST(? AS UNSIGNED)`,
         [user.id]
     );
+
+    process.env.ENABLE_PERMANENT_DELETION = "true";
+
+    try {
+        const blocked =
+            await cancellation.getCancellationAccount(user.email);
+
+        assert.equal(blocked, null);
+
+        const result = await cancellation.createCancellationRequest(
+            user.id, user.passwordHash, user.email
+        );
+
+        assert.equal(result.status, "unavailable");
+    } finally {
+        process.env.ENABLE_PERMANENT_DELETION = "false";
+    }
+
+    const account =
+        await cancellation.getCancellationAccount(user.email);
+
+    assert.ok(account);
+
+    const otp = await createCancellation(user);
 
     const result = await cancellation.verifyCancellation(
         user.id, user.passwordHash, user.email, otp
     );
 
-    assert.notEqual(result.status, "success");
+    assert.equal(result.status, "success");
 
-    const account =
-        await cancellation.getCancellationAccount(user.email);
+    const [users] = await pool.execute(
+        "SELECT status FROM users WHERE id = CAST(? AS UNSIGNED)",
+        [user.id]
+    );
 
-    assert.equal(account, null);
+    assert.equal(users[0].status, "active");
+
+    const [requests] = await pool.execute(
+        `SELECT cancelled_at
+         FROM account_deletion_requests
+         WHERE user_id = CAST(? AS UNSIGNED)
+         AND scheduled_at IS NOT NULL`,
+        [user.id]
+    );
+
+    assert.equal(requests.length, 1);
+    assert.ok(requests[0].cancelled_at);
 });
 
 test("Cancelled account is excluded from permanent deletion candidates", async () => {

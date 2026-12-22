@@ -1,4 +1,5 @@
 const pool = require("../config/db");
+const { hasPendingPayment } = require("./accountPaymentProtectionModel");
 const otpService = require("../services/otpService");
 
 const PURPOSE = "account_deletion";
@@ -16,7 +17,7 @@ async function lockEligibleUser(connection, userId) {
         `SELECT users.id, users.email, users.password_hash
          FROM users
          INNER JOIN roles ON users.role_id = roles.id
-         WHERE users.id = ?
+         WHERE users.id = CAST(? AS UNSIGNED)
          AND users.status = 'active'
          AND users.email_verified_at IS NOT NULL
          AND roles.name = 'user'
@@ -30,7 +31,7 @@ async function lockEligibleUser(connection, userId) {
 async function hasScheduledDeletion(connection, userId) {
     const [rows] = await connection.execute(
         `SELECT id FROM account_deletion_requests
-         WHERE user_id = ?
+         WHERE user_id = CAST(? AS UNSIGNED)
          AND scheduled_at IS NOT NULL
          AND cancelled_at IS NULL
          LIMIT 1 FOR UPDATE`,
@@ -57,6 +58,11 @@ async function createDeletionRequest(
             return { status: "unavailable" };
         }
 
+        if (await hasPendingPayment(connection, userId)) {
+            await connection.rollback();
+            return { status: "payment_pending" };
+        }
+
         if (await hasScheduledDeletion(connection, userId)) {
             await connection.rollback();
             return { status: "already_scheduled" };
@@ -64,7 +70,7 @@ async function createDeletionRequest(
 
         const [recent] = await connection.execute(
             `SELECT id FROM account_deletion_requests
-             WHERE user_id = ?
+             WHERE user_id = CAST(? AS UNSIGNED)
              AND created_at >
                  CURRENT_TIMESTAMP - INTERVAL 60 SECOND
              LIMIT 1`,
@@ -79,7 +85,7 @@ async function createDeletionRequest(
         await connection.execute(
             `UPDATE account_deletion_requests
              SET invalidated_at = UTC_TIMESTAMP()
-             WHERE user_id = ?
+             WHERE user_id = CAST(? AS UNSIGNED)
              AND verified_at IS NULL
              AND invalidated_at IS NULL`,
             [userId]
@@ -131,6 +137,11 @@ async function verifyDeletionRequest(
             return { status: "unavailable" };
         }
 
+        if (await hasPendingPayment(connection, userId)) {
+            await connection.rollback();
+            return { status: "payment_pending" };
+        }
+
         if (await hasScheduledDeletion(connection, userId)) {
             await connection.rollback();
             return { status: "already_scheduled" };
@@ -140,7 +151,7 @@ async function verifyDeletionRequest(
             `SELECT id, otp_hash, attempts,
                     expires_at <= UTC_TIMESTAMP() AS expired
              FROM account_deletion_requests
-             WHERE user_id = ?
+             WHERE user_id = CAST(? AS UNSIGNED)
              AND verified_at IS NULL
              AND invalidated_at IS NULL
              ORDER BY id DESC LIMIT 1 FOR UPDATE`,
@@ -164,7 +175,7 @@ async function verifyDeletionRequest(
             await connection.execute(
                 `UPDATE account_deletion_requests
                  SET attempts = attempts + 1
-                 WHERE id = ?`,
+                 WHERE id = CAST(? AS UNSIGNED)`,
                 [record.id]
             );
 
@@ -177,7 +188,7 @@ async function verifyDeletionRequest(
              SET verified_at = UTC_TIMESTAMP(),
                  scheduled_at = UTC_TIMESTAMP(),
                  delete_after = UTC_TIMESTAMP() + INTERVAL 7 DAY
-             WHERE id = ?`,
+             WHERE id = CAST(? AS UNSIGNED)`,
             [record.id]
         );
 
@@ -185,14 +196,14 @@ async function verifyDeletionRequest(
             `UPDATE users
              SET status = 'deactivated',
                  deactivated_at = UTC_TIMESTAMP()
-             WHERE id = ?`,
+             WHERE id = CAST(? AS UNSIGNED)`,
             [userId]
         );
 
         await connection.execute(
             `UPDATE user_sessions
              SET revoked_at = UTC_TIMESTAMP()
-             WHERE user_id = ?
+             WHERE user_id = CAST(? AS UNSIGNED)
              AND revoked_at IS NULL`,
             [userId]
         );
@@ -200,7 +211,7 @@ async function verifyDeletionRequest(
         await connection.execute(
             `UPDATE password_reset_tokens
              SET invalidated_at = UTC_TIMESTAMP()
-             WHERE user_id = ?
+             WHERE user_id = CAST(? AS UNSIGNED)
              AND used_at IS NULL
              AND invalidated_at IS NULL`,
             [userId]
@@ -217,7 +228,7 @@ async function verifyDeletionRequest(
             await connection.execute(
                 `UPDATE ${table}
                  SET invalidated_at = UTC_TIMESTAMP()
-                 WHERE user_id = ?
+                 WHERE user_id = CAST(? AS UNSIGNED)
                  AND verified_at IS NULL
                  AND invalidated_at IS NULL`,
                 [userId]
@@ -229,7 +240,7 @@ async function verifyDeletionRequest(
                 delete_after, '%Y-%m-%dT%H:%i:%sZ'
              ) AS delete_after
              FROM account_deletion_requests
-             WHERE id = ?`,
+             WHERE id = CAST(? AS UNSIGNED)`,
             [record.id]
         );
 

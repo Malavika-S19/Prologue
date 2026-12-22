@@ -44,10 +44,7 @@ async function createMembershipOrder(userId, input) {
 
     if (!payment.newlyReserved) {
         if (payment.status === "created") {
-            return checkoutResponse(
-                payment,
-                config.keyId
-            );
+            fail("PAYMENT_ORDER_RECONCILIATION_REQUIRED");
         }
 
         if (payment.status === "creating") {

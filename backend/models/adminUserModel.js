@@ -104,7 +104,7 @@ async function getUser(adminId, userId) {
             SELECT ${userFields}
             FROM users u
             JOIN roles r ON r.id = u.role_id
-            WHERE u.id = ?
+            WHERE u.id = CAST(? AS UNSIGNED)
         `, [userId]);
 
         if (!rows.length) {
@@ -138,7 +138,7 @@ async function changeUserStatus(
                 r.name AS role
             FROM users u
             JOIN roles r ON r.id = u.role_id
-            WHERE u.id = ?
+            WHERE u.id = CAST(? AS UNSIGNED)
             FOR UPDATE
         `, [userId]);
 
@@ -166,16 +166,40 @@ async function changeUserStatus(
             fail("ADMIN_INVALID_STATUS_TRANSITION");
         }
 
+        if (data.action === "suspend") {
+            const [memberships] = await connection.execute(`
+                SELECT CAST(id AS CHAR) AS id
+                FROM memberships
+                WHERE user_id = CAST(? AS UNSIGNED)
+                FOR UPDATE
+            `, [userId]);
+
+            if (memberships.length) {
+                const [pending] = await connection.execute(`
+                    SELECT id
+                    FROM payment_transactions
+                    WHERE membership_id = CAST(? AS UNSIGNED)
+                      AND status IN ('creating', 'created')
+                    LIMIT 1
+                    FOR UPDATE
+                `, [memberships[0].id]);
+
+                if (pending.length) {
+                    fail("ADMIN_USER_PAYMENT_PENDING");
+                }
+            }
+        }
+
         await connection.execute(`
             UPDATE users
             SET status = ?
-            WHERE id = ?
+            WHERE id = CAST(? AS UNSIGNED)
         `, [newStatus, userId]);
 
         const [sessions] = await connection.execute(`
             UPDATE user_sessions
             SET revoked_at = UTC_TIMESTAMP()
-            WHERE user_id = ?
+            WHERE user_id = CAST(? AS UNSIGNED)
               AND revoked_at IS NULL
         `, [userId]);
 

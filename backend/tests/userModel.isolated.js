@@ -3,7 +3,33 @@ const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const bcrypt = require("bcryptjs");
 
+if (
+    process.env.NODE_ENV !== "test" ||
+    process.env.DB_HOST !== "localhost" ||
+    process.env.DB_NAME !== "prologue_test_db" ||
+    process.env.DB_USER !== "prologue_test_app"
+) {
+    throw new Error("Isolated test database required.");
+}
+
+process.env.EMAIL_MODE = "test";
+process.env.ENABLE_ACCOUNT_CLEANUP = "false";
+process.env.ENABLE_PERMANENT_DELETION = "false";
+process.env.ENABLE_MEDIA_CLEANUP = "false";
+process.env.ENABLE_MEMBERSHIP_REMINDERS = "false";
+process.env.ENABLE_MEMBERSHIP_PAYMENTS = "false";
+
 const pool = require("../config/db");
+
+require("node:test").before(async () => {
+    const [rows] = await pool.query(
+        "SELECT DATABASE() AS db, CURRENT_USER() AS db_user"
+    );
+
+    assert.equal(rows[0].db, "prologue_test_db");
+    assert.equal(rows[0].db_user, "prologue_test_app@localhost");
+});
+
 
 const {
     findUserByEmail,
@@ -39,7 +65,7 @@ test.before(async () => {
         "SELECT DATABASE() AS db"
     );
 
-    assert.equal(rows[0].db, "prologue_db");
+    assert.equal(rows[0].db, "prologue_test_db");
 
     assert.equal(process.env.DB_HOST, "localhost");
 
@@ -70,7 +96,7 @@ test("Connect to Prologue database", async () => {
         "SELECT DATABASE() AS db"
     );
 
-    assert.equal(rows[0].db, "prologue_db");
+    assert.equal(rows[0].db, "prologue_test_db");
 });
 
 // TEST 2: Nonexistent email

@@ -8,7 +8,7 @@ async function getProfilePicture(userId) {
             p.profile_picture_public_id
          FROM profiles p
          JOIN users u ON u.id = p.user_id
-         WHERE p.user_id = ?
+         WHERE p.user_id = CAST(? AS UNSIGNED)
          AND u.status = 'active'
          AND u.email_verified_at IS NOT NULL`,
         [userId]
@@ -30,7 +30,7 @@ async function replaceProfilePicture(
 
         const [users] = await connection.execute(
             `SELECT id FROM users
-             WHERE id = ?
+             WHERE id = CAST(? AS UNSIGNED)
              AND status = 'active'
              AND email_verified_at IS NOT NULL
              FOR UPDATE`,
@@ -47,7 +47,7 @@ async function replaceProfilePicture(
                 profile_picture_url,
                 profile_picture_public_id
              FROM profiles
-             WHERE user_id = ?
+             WHERE user_id = CAST(? AS UNSIGNED)
              FOR UPDATE`,
             [userId]
         );
@@ -63,7 +63,7 @@ async function replaceProfilePicture(
             `UPDATE profiles
              SET profile_picture_url = ?,
                  profile_picture_public_id = ?
-             WHERE user_id = ?`,
+             WHERE user_id = CAST(? AS UNSIGNED)`,
             [
                 imageUrl,
                 publicId,

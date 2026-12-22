@@ -57,7 +57,7 @@ const getAllBooks = async (filters = {}) => {
 
     // Filter by category
     if (categoryId !== undefined && categoryId !== null) {
-        query += ` AND b.category_id = ?`;
+        query += ` AND b.category_id = CAST(? AS UNSIGNED)`;
         params.push(categoryId);
     }
 
@@ -89,7 +89,7 @@ const getBookById = async (id) => {
             c.name AS category_name
         FROM books b
         LEFT JOIN categories c ON b.category_id = c.id
-        WHERE b.id = ? AND b.is_active = 1
+        WHERE b.id = CAST(? AS UNSIGNED) AND b.is_active = 1
         `,
         [id]
     );
@@ -116,7 +116,7 @@ async function validateCategory(connection, categoryId) {
     }
 
     const [rows] = await connection.execute(
-        "SELECT id FROM categories WHERE id = CAST(? AS UNSIGNED)",
+        "SELECT id FROM categories WHERE id = CAST(? AS UNSIGNED) FOR SHARE",
         [categoryId]
     );
 
@@ -154,7 +154,7 @@ const createBook = async (adminId, book) => withAdminWrite(adminId, async connec
             cover_image_url,
             page_count
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (CAST(? AS UNSIGNED), ?, ?, ?, ?, ?, ?, ?, ?)
         `,
         [
             category_id ?? null,
@@ -169,7 +169,11 @@ const createBook = async (adminId, book) => withAdminWrite(adminId, async connec
         ]
     );
 
-    return result.insertId;
+    const [[inserted]] = await connection.query(
+        "SELECT CAST(LAST_INSERT_ID() AS CHAR) AS id"
+    );
+
+    return inserted.id;
 });
 
 // Update book details
@@ -191,7 +195,7 @@ const updateBook = async (adminId, id, book) => withAdminWrite(adminId, async co
         `
         UPDATE books
         SET
-            category_id = ?,
+            category_id = CAST(? AS UNSIGNED),
             title = ?,
             author = ?,
             isbn = ?,
@@ -200,7 +204,7 @@ const updateBook = async (adminId, id, book) => withAdminWrite(adminId, async co
             publication_date = ?,
             cover_image_url = ?,
             page_count = ?
-        WHERE id = ? AND is_active = 1
+        WHERE id = CAST(? AS UNSIGNED) AND is_active = 1
         `,
         [
             category_id ?? null,
@@ -225,7 +229,7 @@ const deactivateBook = async (adminId, id) => withAdminWrite(adminId, async conn
         `
         UPDATE books
         SET is_active = 0
-        WHERE id = ? AND is_active = 1
+        WHERE id = CAST(? AS UNSIGNED) AND is_active = 1
         `,
         [id]
     );

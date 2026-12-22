@@ -58,12 +58,12 @@ const readable = `
     AND u.email_verified_at IS NOT NULL
     AND (
         p.visibility = 'public'
-        OR p.user_id = ?
+        OR p.user_id = CAST(? AS UNSIGNED)
         OR (
             p.visibility = 'followers'
             AND EXISTS (
                 SELECT 1 FROM user_follows f
-                WHERE f.follower_id = ?
+                WHERE f.follower_id = CAST(? AS UNSIGNED)
                   AND f.following_id = p.user_id
             )
         )
@@ -73,7 +73,7 @@ const readable = `
 async function checkReferences(connection, data) {
     const [categories] = await connection.execute(`
         SELECT id FROM literary_categories
-        WHERE id = ?
+        WHERE id = CAST(? AS UNSIGNED)
           AND section = 'gallery'
           AND is_active = TRUE
         FOR UPDATE
@@ -85,7 +85,7 @@ async function checkReferences(connection, data) {
 
     const [templates] = await connection.execute(`
         SELECT id FROM gallery_templates
-        WHERE id = ?
+        WHERE id = CAST(? AS UNSIGNED)
           AND is_active = TRUE
         FOR UPDATE
     `, [data.templateId]);
@@ -202,8 +202,8 @@ async function updateCard(userId, postId, input) {
             SELECT p.id, p.status
             FROM literary_posts p
             JOIN gallery_card_details d ON d.post_id = p.id
-            WHERE p.id = ?
-              AND p.user_id = ?
+            WHERE p.id = CAST(? AS UNSIGNED)
+              AND p.user_id = CAST(? AS UNSIGNED)
               AND p.section = 'gallery'
               AND p.status IN ('draft', 'published')
             FOR UPDATE
@@ -217,11 +217,11 @@ async function updateCard(userId, postId, input) {
 
         await connection.execute(`
             UPDATE literary_posts
-            SET category_id = ?,
+            SET category_id = CAST(? AS UNSIGNED),
                 content = ?,
                 visibility = ?,
                 updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
+            WHERE id = CAST(? AS UNSIGNED)
         `, [
             data.categoryId,
             data.content,
@@ -231,14 +231,14 @@ async function updateCard(userId, postId, input) {
 
         await connection.execute(`
             UPDATE gallery_card_details
-            SET template_id = ?,
+            SET template_id = CAST(? AS UNSIGNED),
                 caption = ?,
                 attribution = ?,
                 background_color = ?,
                 text_color = ?,
                 font_family = ?,
                 text_alignment = ?
-            WHERE post_id = ?
+            WHERE post_id = CAST(? AS UNSIGNED)
         `, [
             data.templateId,
             data.caption,
@@ -265,11 +265,11 @@ async function getCard(userId, postId) {
         SELECT ${fields}
         FROM literary_posts p
         ${joins}
-        WHERE p.id = ?
+        WHERE p.id = CAST(? AS UNSIGNED)
           AND p.section = 'gallery'
           AND (
               (
-                  p.user_id = ?
+                  p.user_id = CAST(? AS UNSIGNED)
                   AND p.status <> 'deleted'
               )
               OR (${readable})
@@ -292,7 +292,7 @@ async function listCards(userId, query = {}, mine = false) {
 
     const condition = mine
         ? `p.section = 'gallery'
-           AND p.user_id = ?
+           AND p.user_id = CAST(? AS UNSIGNED)
            AND p.status <> 'deleted'`
         : readable;
 
@@ -305,7 +305,7 @@ async function listCards(userId, query = {}, mine = false) {
         FROM literary_posts p
         ${joins}
         WHERE ${condition}
-          AND (? IS NULL OR p.category_id = ?)
+          AND (? IS NULL OR p.category_id = CAST(? AS UNSIGNED))
         ORDER BY ${
             mine ? "p.updated_at" : "p.published_at"
         } DESC, p.id DESC

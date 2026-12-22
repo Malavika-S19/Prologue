@@ -2,22 +2,19 @@ const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 
-require("dotenv").config({
-    path: require("path").resolve(__dirname, "../.env"),
-    quiet: true
-});
-
 if (
-    process.env.NODE_ENV === "production" ||
+    process.env.NODE_ENV !== "test" ||
     process.env.DB_HOST !== "localhost" ||
-    process.env.DB_NAME !== "prologue_db"
+    process.env.DB_NAME !== "prologue_test_db" ||
+    process.env.DB_USER !== "prologue_test_app"
 ) {
-    throw new Error("Tests require the local development database.");
+    throw new Error("Tests require the isolated test database.");
 }
 
-process.env.NODE_ENV = "test";
 process.env.EMAIL_MODE = "test";
 process.env.ENABLE_ACCOUNT_CLEANUP = "false";
+process.env.ENABLE_PERMANENT_DELETION = "false";
+process.env.ENABLE_MEDIA_CLEANUP = "false";
 
 const pool = require("../config/db");
 const emailService = require("../services/emailService");
@@ -73,6 +70,15 @@ async function request(method, path, body, sessionCookie) {
 }
 
 before(async () => {
+    const [identity] = await pool.query(
+        "SELECT DATABASE() AS db, CURRENT_USER() AS account"
+    );
+
+    assert.equal(identity[0].db, "prologue_test_db");
+    assert.equal(
+        identity[0].account,
+        "prologue_test_app@localhost"
+    );
     server = app.listen(0, "127.0.0.1");
 
     await new Promise((resolve, reject) => {

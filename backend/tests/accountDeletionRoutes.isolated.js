@@ -2,26 +2,33 @@ const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 
-require("dotenv").config({
-    path: require("path").resolve(__dirname, "../.env"),
-    quiet: true
-});
-
 if (
-    process.env.NODE_ENV === "production" ||
+    process.env.NODE_ENV !== "test" ||
     process.env.DB_HOST !== "localhost" ||
-    process.env.DB_NAME !== "prologue_db"
+    process.env.DB_NAME !== "prologue_test_db" ||
+    process.env.DB_USER !== "prologue_test_app"
 ) {
-    throw new Error("Tests require the local development database.");
+    throw new Error("Isolated test database required.");
 }
 
-process.env.NODE_ENV = "test";
 process.env.EMAIL_MODE = "test";
 process.env.ENABLE_ACCOUNT_CLEANUP = "false";
 process.env.ENABLE_PERMANENT_DELETION = "false";
 process.env.ENABLE_MEDIA_CLEANUP = "false";
+process.env.ENABLE_MEMBERSHIP_REMINDERS = "false";
+process.env.ENABLE_MEMBERSHIP_PAYMENTS = "false";
 
 const pool = require("../config/db");
+
+require("node:test").before(async () => {
+    const [rows] = await pool.query(
+        "SELECT DATABASE() AS db, CURRENT_USER() AS db_user"
+    );
+
+    assert.equal(rows[0].db, "prologue_test_db");
+    assert.equal(rows[0].db_user, "prologue_test_app@localhost");
+});
+
 const emailService = require("../services/emailService");
 
 const capturedEmails = [];
@@ -175,7 +182,7 @@ after(async () => {
 test("Account deletion and cancellation lifecycle", async t => {
     const base = "/api/account/deletion";
 
-    let deletionOTP;
+
     let cancellationOTP;
 
     await t.test("Deletion requires authentication", async () => {
@@ -208,72 +215,71 @@ test("Account deletion and cancellation lifecycle", async t => {
         assert.equal(result.status, 400);
     });
 
-    await t.test("Incorrect password is rejected", async () => {
-        const result = await request(
-            "POST", base + "/request",
-            { current_password: "IncorrectPassword@123" },
-            cookie
-        );
+    await t.test("Deletion request returns 503 without sending OTP", async () => {
+        const count = capturedEmails.length;
 
-        assert.equal(result.status, 403);
-    });
-
-    await t.test("Valid deletion request sends OTP", async () => {
         const result = await request(
             "POST", base + "/request",
             { current_password: account.password },
             cookie
         );
 
-        assert.equal(result.status, 200);
-
-        deletionOTP = latestOTP("account_deletion");
-
-        assert.match(deletionOTP, /^\d{6}$/);
-        assert.equal(result.body.otp, undefined);
+        assert.equal(result.status, 503);
+        assert.equal(capturedEmails.length, count);
     });
 
-    await t.test("Deletion resend cooldown", async () => {
+    await t.test("Deletion verification returns 503", async () => {
         const result = await request(
-            "POST", base + "/request",
-            { current_password: account.password },
+            "POST", base + "/verify",
+            {
+                current_password: account.password,
+                otp: "123456"
+            },
             cookie
         );
 
-        assert.equal(result.status, 429);
+        assert.equal(result.status, 503);
     });
 
-    await t.test("Account remains active before verification", async () => {
+    await t.test("Disabled deletion preserves account and session", async () => {
         const row = await getAccountStatus();
         assert.equal(row.status, "active");
-    });
 
-    await t.test("Wrong deletion OTP is rejected", async () => {
-        const result = await request(
-            "POST", base + "/verify",
-            {
-                current_password: account.password,
-                otp: wrongOTP(deletionOTP)
-            },
-            cookie
+        const [requests] = await pool.execute(
+            "SELECT id FROM account_deletion_requests WHERE user_id = CAST(? AS UNSIGNED)",
+            [userId]
         );
 
-        assert.equal(result.status, 400);
-    });
+        assert.equal(requests.length, 0);
 
-    await t.test("Correct OTP schedules deletion", async () => {
         const result = await request(
-            "POST", base + "/verify",
-            {
-                current_password: account.password,
-                otp: deletionOTP
-            },
-            cookie
+            "GET", "/api/auth/me", undefined, cookie
         );
 
         assert.equal(result.status, 200);
-        assert.equal(result.body.waiting_period_days, 7);
-        assert.equal(result.body.account_status, "deactivated");
+    });
+
+    await t.test("Prepare existing scheduled deletion fixture", async () => {
+        const deletion = require("../models/accountDeletionModel");
+
+        const [users] = await pool.execute(
+            "SELECT password_hash FROM users WHERE id = CAST(? AS UNSIGNED)",
+            [userId]
+        );
+
+        const hash = users[0].password_hash;
+
+        const created = await deletion.createDeletionRequest(
+            userId, hash, account.email
+        );
+
+        assert.equal(created.status, "success");
+
+        const verified = await deletion.verifyDeletionRequest(
+            userId, hash, account.email, created.otp
+        );
+
+        assert.equal(verified.status, "success");
     });
 
     await t.test("Account is deactivated", async () => {

@@ -55,7 +55,7 @@ async function withLockedRequest(
             const [users] = await connection.execute(`
                 SELECT id, status, email_verified_at
                 FROM users
-                WHERE id = ?
+                WHERE id = CAST(? AS UNSIGNED)
                 FOR UPDATE
             `, [userId]);
 
@@ -81,7 +81,7 @@ async function withLockedRequest(
                     started_at,
                     reservation_expires_at
                 FROM ai_generation_requests
-                WHERE id = ? AND user_id = ?
+                WHERE id = CAST(? AS UNSIGNED) AND user_id = CAST(? AS UNSIGNED)
                 FOR UPDATE
             `, [requestId, userId]);
 
@@ -217,8 +217,8 @@ async function startProcessing({
                 UPDATE ai_generation_requests
                 SET status = 'processing',
                     started_at = ?
-                WHERE id = ?
-                  AND user_id = ?
+                WHERE id = CAST(? AS UNSIGNED)
+                  AND user_id = CAST(? AS UNSIGNED)
                   AND status = 'reserved'
                   AND credit_status = 'reserved'
                   AND reservation_expires_at > ?
@@ -321,8 +321,8 @@ async function releaseCredits({
                     used_credits,
                     reserved_credits
                 FROM ai_daily_usage
-                WHERE id = ?
-                  AND user_id = ?
+                WHERE id = CAST(? AS UNSIGNED)
+                  AND user_id = CAST(? AS UNSIGNED)
                   AND usage_date = ?
                 FOR UPDATE
             `, [
@@ -354,8 +354,8 @@ async function releaseCredits({
                 UPDATE ai_daily_usage
                 SET reserved_credits =
                     reserved_credits - ?
-                WHERE id = ?
-                  AND user_id = ?
+                WHERE id = CAST(? AS UNSIGNED)
+                  AND user_id = CAST(? AS UNSIGNED)
                   AND usage_date = ?
                   AND reserved_credits >= ?
             `, [
@@ -381,8 +381,8 @@ async function releaseCredits({
                     credit_status = 'released',
                     failure_code = ?,
                     completed_at = ?
-                WHERE id = ?
-                  AND user_id = ?
+                WHERE id = CAST(? AS UNSIGNED)
+                  AND user_id = CAST(? AS UNSIGNED)
                   AND status IN (
                       'reserved', 'processing'
                   )
@@ -587,10 +587,10 @@ async function saveContinuation(
         JOIN story_choices ch
             ON ch.story_id = s.id
             AND ch.chapter_id = c.id
-        WHERE s.id = ?
-            AND s.user_id = ?
-            AND c.id = ?
-            AND ch.id = ?
+        WHERE s.id = CAST(? AS UNSIGNED)
+            AND s.user_id = CAST(? AS UNSIGNED)
+            AND c.id = CAST(? AS UNSIGNED)
+            AND ch.id = CAST(? AS UNSIGNED)
             AND s.story_type = 'interactive'
             AND s.status = 'active'
         FOR UPDATE
@@ -654,8 +654,8 @@ async function saveContinuation(
     const [identities] = await connection.execute(`
         SELECT idempotency_key, request_hash
         FROM ai_generation_requests
-        WHERE id = ?
-            AND user_id = ?
+        WHERE id = CAST(? AS UNSIGNED)
+            AND user_id = CAST(? AS UNSIGNED)
     `, [request.id, userId]);
 
     const identity = createContinuationIdentity({
@@ -717,9 +717,9 @@ async function saveContinuation(
     const [linked] = await connection.execute(`
         UPDATE story_choices
         SET next_chapter_id = ?
-        WHERE id = ?
-            AND story_id = ?
-            AND chapter_id = ?
+        WHERE id = CAST(? AS UNSIGNED)
+            AND story_id = CAST(? AS UNSIGNED)
+            AND chapter_id = CAST(? AS UNSIGNED)
             AND next_chapter_id IS NULL
     `, [
         newChapterId,
@@ -759,7 +759,7 @@ async function saveContinuation(
     await connection.execute(`
         UPDATE ai_stories
         SET updated_at = CURRENT_TIMESTAMP
-        WHERE id = ? AND user_id = ?
+        WHERE id = CAST(? AS UNSIGNED) AND user_id = CAST(? AS UNSIGNED)
     `, [storyId, userId]);
 
     return {
@@ -795,7 +795,7 @@ async function completeGeneration({
                         CAST(result_chapter_id AS CHAR)
                             AS chapter_id
                     FROM ai_generation_requests
-                    WHERE id = ? AND user_id = ?
+                    WHERE id = CAST(? AS UNSIGNED) AND user_id = CAST(? AS UNSIGNED)
                 `, [requestId, userId]);
 
                 return {
@@ -837,8 +837,8 @@ async function completeGeneration({
                     used_credits,
                     reserved_credits
                 FROM ai_daily_usage
-                WHERE id = ?
-                  AND user_id = ?
+                WHERE id = CAST(? AS UNSIGNED)
+                  AND user_id = CAST(? AS UNSIGNED)
                   AND usage_date = ?
                 FOR UPDATE
             `, [
@@ -981,8 +981,8 @@ async function completeGeneration({
                         reserved_credits - ?,
                     used_credits =
                         used_credits + ?
-                WHERE id = ?
-                  AND user_id = ?
+                WHERE id = CAST(? AS UNSIGNED)
+                  AND user_id = CAST(? AS UNSIGNED)
                   AND usage_date = ?
                   AND reserved_credits >= ?
             `, [
@@ -1003,14 +1003,14 @@ async function completeGeneration({
             // Recheck expiry before final settlement.
             const [settled] = await connection.execute(`
                 UPDATE ai_generation_requests
-                SET story_id = ?,
-                    result_chapter_id = ?,
+                SET story_id = CAST(? AS UNSIGNED),
+                    result_chapter_id = CAST(? AS UNSIGNED),
                     status = 'succeeded',
                     credit_status = 'charged',
                     completed_at = UTC_TIMESTAMP(),
                     failure_code = NULL
-                WHERE id = ?
-                  AND user_id = ?
+                WHERE id = CAST(? AS UNSIGNED)
+                  AND user_id = CAST(? AS UNSIGNED)
                   AND status = 'processing'
                   AND credit_status = 'reserved'
                   AND reservation_expires_at >

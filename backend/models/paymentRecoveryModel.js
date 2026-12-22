@@ -30,8 +30,8 @@ async function getRecoveryTarget(userId, transactionId) {
                 purpose,
                 status
              FROM payment_transactions
-             WHERE id = ?
-               AND membership_id = ?
+             WHERE id = CAST(? AS UNSIGNED)
+               AND membership_id = CAST(? AS UNSIGNED)
              FOR UPDATE`,
             [transactionId, membership.id]
         );

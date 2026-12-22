@@ -13,7 +13,7 @@ const createSession = async (userId, expectedPasswordHash, userAgent, expectedId
 
         const [users] = await connection.execute(
             `SELECT id, password_hash, email, username FROM users
-             WHERE id = ? AND status = 'active'
+             WHERE id = CAST(? AS UNSIGNED) AND status = 'active'
              AND email_verified_at IS NOT NULL
              FOR UPDATE`,
             [userId]
@@ -59,7 +59,7 @@ const createSession = async (userId, expectedPasswordHash, userAgent, expectedId
 
         await connection.execute(
             `UPDATE users SET last_login_at = UTC_TIMESTAMP()
-             WHERE id = ?`,
+             WHERE id = CAST(? AS UNSIGNED)`,
             [userId]
         );
 
@@ -95,7 +95,7 @@ const findActiveSession = async (sessionId, userId) => {
          INNER JOIN roles
              ON users.role_id = roles.id
          WHERE user_sessions.id = ?
-         AND users.id = ?
+         AND users.id = CAST(? AS UNSIGNED)
          AND user_sessions.revoked_at IS NULL
          AND user_sessions.expires_at > UTC_TIMESTAMP()
          AND users.status = 'active'
@@ -111,7 +111,7 @@ const revokeSession = async (sessionId, userId) => {
     await pool.execute(
         `UPDATE user_sessions
          SET revoked_at = UTC_TIMESTAMP()
-         WHERE id = ? AND user_id = ?
+         WHERE id = ? AND user_id = CAST(? AS UNSIGNED)
          AND revoked_at IS NULL`,
         [hashToken(sessionId), userId]
     );
@@ -121,7 +121,7 @@ const revokeAllSessions = async (userId) => {
     await pool.execute(
         `UPDATE user_sessions
          SET revoked_at = UTC_TIMESTAMP()
-         WHERE user_id = ? AND revoked_at IS NULL`,
+         WHERE user_id = CAST(? AS UNSIGNED) AND revoked_at IS NULL`,
         [userId]
     );
 };

@@ -2,6 +2,8 @@ const service = require("../services/accountDeletionService");
 
 function handleFailure(res, result) {
     const failures = {
+        deletion_disabled: [503, "Permanent account deletion is temporarily unavailable."],
+        payment_pending: [409, "Resolve pending membership payments before deleting your account."],
         unavailable: [403, "Account deletion is unavailable."],
         incorrect_password: [403, "Incorrect current password."],
         already_scheduled: [409, "Account deletion is already scheduled."],

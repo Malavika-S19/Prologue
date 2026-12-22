@@ -32,13 +32,15 @@ async function processCover(buffer) {
     try {
         const image = sharp(buffer, {
             limitInputPixels: 25000000,
-            failOn: "error"
+            failOn: "warning"
         });
 
         const metadata = await image.metadata();
 
         if (
             !["jpeg", "png", "webp"].includes(metadata.format) ||
+            !metadata.width ||
+            !metadata.height ||
             (metadata.pages || 1) !== 1
         ) {
             invalid();

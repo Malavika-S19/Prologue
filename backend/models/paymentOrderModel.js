@@ -39,7 +39,7 @@ async function lockMembership(connection, userId) {
             status,
             expires_at AS expiresAt
          FROM memberships
-         WHERE user_id = ?
+         WHERE user_id = CAST(? AS UNSIGNED)
          FOR UPDATE`,
         [userId]
     );
@@ -73,7 +73,7 @@ async function reserveOrder(userId, input, mode) {
         const [existing] = await connection.execute(
             `SELECT ${paymentFields}
              FROM payment_transactions
-             WHERE membership_id = ?
+             WHERE membership_id = CAST(? AS UNSIGNED)
                AND request_key = ?
              FOR UPDATE`,
             [
@@ -101,7 +101,7 @@ async function reserveOrder(userId, input, mode) {
         const [pending] = await connection.execute(
             `SELECT id
              FROM payment_transactions
-             WHERE membership_id = ?
+             WHERE membership_id = CAST(? AS UNSIGNED)
                AND status IN ('creating', 'created')
              LIMIT 1
              FOR UPDATE`,
@@ -119,7 +119,7 @@ async function reserveOrder(userId, input, mode) {
                 currency,
                 billing_period AS billingPeriod
              FROM membership_plans
-             WHERE id = ?
+             WHERE id = CAST(? AS UNSIGNED)
                AND is_active = TRUE
              FOR UPDATE`,
             [data.planId]
@@ -217,8 +217,8 @@ async function attachGatewayOrder(
         const [rows] = await connection.execute(
             `SELECT ${paymentFields}
              FROM payment_transactions
-             WHERE id = ?
-               AND membership_id = ?
+             WHERE id = CAST(? AS UNSIGNED)
+               AND membership_id = CAST(? AS UNSIGNED)
              FOR UPDATE`,
             [
                 paymentId,
@@ -255,7 +255,7 @@ async function attachGatewayOrder(
             `UPDATE payment_transactions
              SET gateway_order_id = ?,
                  status = 'created'
-             WHERE id = ?`,
+             WHERE id = CAST(? AS UNSIGNED)`,
             [
                 gatewayOrder.orderId,
                 paymentId

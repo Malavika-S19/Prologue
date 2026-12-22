@@ -13,7 +13,7 @@ async function lockAdmin(connection, adminId) {
         SELECT u.id
         FROM users u
         JOIN roles r ON r.id = u.role_id
-        WHERE u.id = ?
+        WHERE u.id = CAST(? AS UNSIGNED)
           AND u.status = 'active'
           AND u.email_verified_at IS NOT NULL
           AND r.name = 'admin'

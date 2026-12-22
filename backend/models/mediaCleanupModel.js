@@ -72,7 +72,7 @@ async function claimNextImage() {
                  attempts = attempts + 1,
                  locked_at = UTC_TIMESTAMP(),
                  lock_token = ?
-             WHERE id = ?`,
+             WHERE id = CAST(? AS UNSIGNED)`,
             [lockToken, item.id]
         );
 
@@ -101,7 +101,7 @@ async function markCompleted(id, lockToken) {
              locked_at = NULL,
              lock_token = NULL,
              last_error = NULL
-         WHERE id = ?
+         WHERE id = CAST(? AS UNSIGNED)
          AND status = 'processing'
          AND lock_token = ?`,
         [id, lockToken]
@@ -122,7 +122,7 @@ async function markFailed(id, lockToken) {
              locked_at = NULL,
              lock_token = NULL,
              last_error = 'Media deletion failed'
-         WHERE id = ?
+         WHERE id = CAST(? AS UNSIGNED)
          AND status = 'processing'
          AND lock_token = ?`,
         [MAX_ATTEMPTS, id, lockToken]

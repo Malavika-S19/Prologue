@@ -17,7 +17,7 @@ async function lockVerifiedUser(connection, userId) {
             full_name AS fullName,
             email
          FROM users
-         WHERE id = ?
+         WHERE id = CAST(? AS UNSIGNED)
            AND status = 'active'
            AND email_verified_at IS NOT NULL
          FOR UPDATE`,
@@ -54,7 +54,7 @@ async function registerMembership(userId, input) {
         const [existing] = await connection.execute(
             `SELECT id
              FROM memberships
-             WHERE user_id = ?
+             WHERE user_id = CAST(? AS UNSIGNED)
              FOR UPDATE`,
             [userId]
         );
@@ -88,7 +88,7 @@ async function registerMembership(userId, input) {
 
         await connection.execute(
             `DELETE FROM user_preferences
-             WHERE user_id = ?`,
+             WHERE user_id = CAST(? AS UNSIGNED)`,
             [userId]
         );
 
@@ -138,14 +138,14 @@ async function getMembership(userId) {
              FROM memberships m
              LEFT JOIN membership_plans p
                 ON p.id = m.plan_id
-             WHERE m.user_id = ?`,
+             WHERE m.user_id = CAST(? AS UNSIGNED)`,
             [userId]
         );
 
         const [preferences] = await connection.execute(
             `SELECT interest
              FROM user_preferences
-             WHERE user_id = ?
+             WHERE user_id = CAST(? AS UNSIGNED)
              ORDER BY interest`,
             [userId]
         );

@@ -48,7 +48,7 @@ async function permanentlyDeleteAccount(userId, requestId) {
             `SELECT users.id
              FROM users
              INNER JOIN roles ON users.role_id = roles.id
-             WHERE users.id = ?
+             WHERE users.id = CAST(? AS UNSIGNED)
              AND users.status = 'deactivated'
              AND users.email_verified_at IS NOT NULL
              AND roles.name = 'user'
@@ -71,7 +71,7 @@ async function permanentlyDeleteAccount(userId, requestId) {
                             scheduled_at + INTERVAL 7 DAY
                     ) AS eligible
              FROM account_deletion_requests
-             WHERE user_id = ?
+             WHERE user_id = CAST(? AS UNSIGNED)
              AND scheduled_at IS NOT NULL
              AND cancelled_at IS NULL
              FOR UPDATE`,
@@ -90,7 +90,7 @@ async function permanentlyDeleteAccount(userId, requestId) {
         const [profiles] = await connection.execute(
             `SELECT profile_picture_public_id
              FROM profiles
-             WHERE user_id = ?
+             WHERE user_id = CAST(? AS UNSIGNED)
              FOR UPDATE`,
             [userId]
         );
@@ -108,13 +108,13 @@ async function permanentlyDeleteAccount(userId, requestId) {
         await connection.execute(
             `UPDATE role_change_logs
              SET reason = 'Redacted for account privacy'
-             WHERE user_id = ? OR changed_by = ?`,
+             WHERE user_id = CAST(? AS UNSIGNED) OR changed_by = ?`,
             [userId, userId]
         );
 
         const [deleted] = await connection.execute(
             `DELETE FROM users
-             WHERE id = ?
+             WHERE id = CAST(? AS UNSIGNED)
              AND status = 'deactivated'`,
             [userId]
         );

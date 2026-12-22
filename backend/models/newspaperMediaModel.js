@@ -66,15 +66,15 @@ async function replaceMedia(
         const [rows] = await connection.execute(`
             SELECT ${field} AS previousReference
             FROM newspaper_issues
-            WHERE id = ?
+            WHERE id = CAST(? AS UNSIGNED)
             FOR UPDATE
         `, [issueId]);
 
         await connection.execute(`
             UPDATE newspaper_issues
             SET ${field} = ?,
-                updated_by = ?
-            WHERE id = ?
+                updated_by = CAST(? AS UNSIGNED)
+            WHERE id = CAST(? AS UNSIGNED)
         `, [
             reference,
             adminId,
@@ -106,7 +106,7 @@ async function getMedia(issueId, kind, adminId) {
         const [rows] = await connection.execute(`
             SELECT ${field} AS reference
             FROM newspaper_issues
-            WHERE id = ?
+            WHERE id = CAST(? AS UNSIGNED)
             ${filter}
         `, [issueId]);
 

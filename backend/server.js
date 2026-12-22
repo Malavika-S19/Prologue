@@ -50,6 +50,25 @@ app.use(cors({
     credentials: true
 }));
 
+const { rateLimit } = require("express-rate-limit");
+
+const apiLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 600,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: {
+        message: "Too many API requests. Try again later."
+    }
+});
+
+app.use("/api", apiLimiter);
+
+app.use("/api", (req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+});
+
 app.use(express.json({
     limit: "100kb"
 }));

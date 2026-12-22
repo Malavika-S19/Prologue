@@ -4,6 +4,8 @@ const deletion = require("../models/accountDeletionModel");
 const emailService = require("./emailService");
 
 async function requestDeletion(userId, password) {
+    return { status: "deletion_disabled" };
+
     const user = await accounts.getAccount(userId);
 
     if (!user) {
@@ -45,6 +47,8 @@ async function requestDeletion(userId, password) {
 }
 
 async function verifyDeletion(userId, password, otp) {
+    return { status: "deletion_disabled" };
+
     const user = await accounts.getAccount(userId);
 
     if (!user) {
