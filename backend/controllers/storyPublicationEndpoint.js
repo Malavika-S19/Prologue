@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const errors = Object.freeze({
     INVALID_LIBRARY_INPUT: 400,
@@ -24,6 +24,8 @@ const errors = Object.freeze({
     PUBLICATION_CHAPTER_NOT_FOUND: 404,
     CONTRIBUTION_NOT_FOUND: 404,
     REPORT_NOT_FOUND: 404,
+    REVIEW_NOT_FOUND: 404,
+    REVIEW_INVALID_STATE: 409,
     PUBLIC_READING_SESSION_NOT_FOUND: 404,
 
     PUBLICATION_ALREADY_PENDING: 409,
