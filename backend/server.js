@@ -25,6 +25,11 @@ const {
     stopCleanup
 } = require("./services/accountCleanupService");
 
+const {
+    startNewspaperScheduler,
+    stopNewspaperScheduler
+} = require("./services/newspaperSchedulerService");
+
 const app = express();
 
 const PORT = Number(process.env.PORT || 3000);
@@ -89,6 +94,8 @@ app.use("/api/literary", require("./routes/literaryRoutes"));
 
 app.use("/api/gallery", require("./routes/galleryRoutes"));
 
+app.use("/api/newspaper", require("./routes/newspaperRoutes"));
+
 app.use(notFound);
 app.use(errorHandler);
 
@@ -99,6 +106,7 @@ if (require.main === module) {
         );
 
         startCleanup();
+        startNewspaperScheduler();
     });
 
     let shuttingDown = false;
@@ -112,6 +120,7 @@ if (require.main === module) {
 
         server.close(async () => {
             try {
+                await stopNewspaperScheduler();
                 await pool.end();
                 process.exit(0);
             } catch {
