@@ -1,3 +1,8 @@
+const {
+    startMembershipReminderScheduler,
+    stopMembershipReminderScheduler
+} = require("./services/membershipReminderScheduler");
+
 require("dotenv").config({
     path: require("path").resolve(__dirname, ".env"),
     quiet: true
@@ -100,6 +105,11 @@ app.use("/api/newspaper", require("./routes/newspaperRoutes"));
 
 app.use("/api/membership", membershipRoutes);
 
+app.use(
+    "/api/notifications",
+    require("./routes/notificationRoutes")
+);
+
 app.use(notFound);
 app.use(errorHandler);
 
@@ -111,6 +121,7 @@ if (require.main === module) {
 
         startCleanup();
         startNewspaperScheduler();
+        startMembershipReminderScheduler();
     });
 
     let shuttingDown = false;
@@ -125,6 +136,7 @@ if (require.main === module) {
         server.close(async () => {
             try {
                 await stopNewspaperScheduler();
+        await stopMembershipReminderScheduler();
                 await pool.end();
                 process.exit(0);
             } catch {
