@@ -1,4 +1,3 @@
-
 const bookModel = require("../models/bookModel");
 
 // Validate positive integer IDs
@@ -9,7 +8,7 @@ const isValidId = (id) => {
 // Get all books with optional search, category and sorting filters
 const getAllBooks = async (req, res, next) => {
     try {
-        const { q, categoryId, sortBy } = req.query;
+        const { q, categoryId, genreId, moodsId, sortBy } = req.query;
 
         if (q !== undefined && typeof q !== "string") {
             return res.status(400).json({
@@ -17,22 +16,38 @@ const getAllBooks = async (req, res, next) => {
                 message: "Search term must be text"
             });
         }
+        if (categoryId !== undefined && !isValidId(categoryId)) {
+    return res.status(400).json({
+        success: false,
+        message: "Invalid category ID"
+    });
+}
 
-        if (
-            categoryId !== undefined &&
-            (!isValidId(categoryId))
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid category ID"
-            });
-        }
+if (genreId !== undefined && !isValidId(genreId)) {
+    return res.status(400).json({
+        success: false,
+        message: "Invalid genre ID"
+    });
+}
+
+if (moodsId !== undefined && !isValidId(moodsId)) {
+    return res.status(400).json({
+        success: false,
+        message: "Invalid mood ID"
+    });
+}
 
         const filters = {
             searchTerm: q,
             categoryId: categoryId === undefined
                 ? undefined
                 : Number(categoryId),
+            genreId: genreId === undefined
+                ? undefined
+                : Number(genreId),
+             moodsId: moodsId === undefined
+                ? undefined
+                : Number(moodsId),
             sortBy: sortBy || "newest"
         };
 
@@ -42,6 +57,21 @@ const getAllBooks = async (req, res, next) => {
             success: true,
             count: books.length,
             data: books
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+// Get personalized book recommendations
+const getRecommendedBooks = async (req, res, next) => {
+    try {
+        const recommendations =
+            await bookModel.getRecommendedBooks(req.user.id);
+
+        return res.status(200).json({
+            success: true,
+            count: recommendations.length,
+            data: recommendations
         });
     } catch (error) {
         next(error);
@@ -104,6 +134,33 @@ const searchBooks = async (req, res, next) => {
         next(error);
     }
 };
+// Get book search suggestions
+const getBookSuggestions = async (req, res, next) => {
+    try {
+        const searchTerm = req.query.q;
+
+        if (
+            typeof searchTerm !== "string" ||
+            !searchTerm.trim()
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Please provide a valid search term."
+            });
+        }
+
+        const suggestions =
+            await bookModel.getBookSuggestions(searchTerm.trim());
+
+        return res.status(200).json({
+            success: true,
+            count: suggestions.length,
+            data: suggestions
+        });
+    } catch (error) {
+        next(error);
+    }
+};
 
 // Add a new book
 const createBook = async (req, res, next) => {
@@ -130,7 +187,7 @@ const createBook = async (req, res, next) => {
             page_count !== undefined &&
             page_count !== null &&
             (
-                !Number.isInteger(Number(page_count)) ||
+                !Number.isSafeInteger(Number(page_count)) ||
                 Number(page_count) <= 0
             )
         ) {
@@ -189,7 +246,7 @@ const updateBook = async (req, res, next) => {
             page_count !== undefined &&
             page_count !== null &&
             (
-                !Number.isInteger(Number(page_count)) ||
+                !Number.isSafeInteger(Number(page_count)) ||
                 Number(page_count) <= 0
             )
         ) {
@@ -211,7 +268,7 @@ const updateBook = async (req, res, next) => {
             }
         );
 
-        if (!affectedRows) {
+        if (affectedRows===null) {
             return res.status(404).json({
                 success: false,
                 message: "Book not found or no changes made"
@@ -261,6 +318,8 @@ module.exports = {
     getAllBooks,
     getBookById,
     searchBooks,
+    getRecommendedBooks,
+    getBookSuggestions,
     createBook,
     updateBook,
     deactivateBook

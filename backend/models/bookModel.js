@@ -1,4 +1,3 @@
-
 const db = require("../config/db");
 
 // Allowed sorting options (prevents unsafe SQL input)
@@ -15,6 +14,8 @@ const getAllBooks = async (filters = {}) => {
     const {
         searchTerm,
         categoryId,
+        genreId,
+        moodsId,
         sortBy = "newest"
     } = filters;
 
@@ -48,7 +49,31 @@ const getAllBooks = async (filters = {}) => {
         query += ` AND b.category_id = ?`;
         params.push(categoryId);
     }
+    // Filter by genre
+if (genreId !== undefined && genreId !== null) {
+    query += `
+        AND EXISTS (
+            SELECT 1
+            FROM book_genres bg
+            WHERE bg.book_id = b.id
+            AND bg.genre_id = ?
+        )
+    `;
+    params.push(genreId);
+}
 
+// Filter by mood
+if (moodsId !== undefined && moodsId !== null) {
+    query += `
+        AND EXISTS (
+            SELECT 1
+            FROM book_moods bm
+            WHERE bm.book_id = b.id
+            AND bm.mood_id = ?
+        )
+    `;
+    params.push(moodsId);
+}
     // Apply a safe sorting option
     const orderBy = SORT_OPTIONS[sortBy] || SORT_OPTIONS.newest;
     query += ` ORDER BY ${orderBy}`;
@@ -85,6 +110,31 @@ const searchBooks = async (searchTerm) => {
         searchTerm,
         sortBy: "title_asc"
     });
+};
+// Get book search suggestions
+const getBookSuggestions = async (searchTerm) => {
+    if (!searchTerm || !searchTerm.trim()) {
+        return [];
+    }
+
+    const term = `%${searchTerm.trim()}%`;
+
+    const [rows] = await db.execute(
+        `
+        SELECT id, title, author, cover_image_url
+        FROM books
+        WHERE is_active = 1
+        AND (
+            title LIKE ?
+            OR author LIKE ?
+        )
+        ORDER BY title ASC
+        LIMIT 10
+        `,
+        [term, term]
+    );
+
+    return rows;
 };
 
 // Add a new book
@@ -131,7 +181,6 @@ const createBook = async (book) => {
 
     return result.insertId;
 };
-
 // Update book details
 const updateBook = async (id, book) => {
     const {
@@ -146,7 +195,16 @@ const updateBook = async (id, book) => {
         page_count
     } = book;
 
-    const [result] = await db.execute(
+    const [existingRows] = await db.execute(
+        `SELECT id FROM books WHERE id = ? AND is_active = 1`,
+        [id]
+    );
+
+    if (existingRows.length === 0) {
+        return null;
+    }
+
+    await db.execute(
         `
         UPDATE books
         SET
@@ -175,7 +233,7 @@ const updateBook = async (id, book) => {
         ]
     );
 
-    return result.affectedRows;
+    return true;
 };
 
 // Soft-delete a book by deactivating it
@@ -191,6 +249,66 @@ const deactivateBook = async (id) => {
 
     return result.affectedRows;
 };
+// Get personalized book recommendations
+const getRecommendedBooks = async (userId) => {
+    const query = `
+        SELECT DISTINCT
+            b.*,
+            c.name AS category_name
+        FROM books b
+        LEFT JOIN categories c ON b.category_id = c.id
+        WHERE b.is_active = 1
+        AND NOT EXISTS (
+        SELECT 1
+        FROM reading_progress rp
+        WHERE rp.book_id = b.id
+        AND rp.user_id = ?
+    )
+    AND NOT EXISTS (
+        SELECT 1
+        FROM reading_history rh
+        WHERE rh.book_id = b.id
+        AND rh.user_id = ?
+    )
+        AND (
+            EXISTS (
+                SELECT 1
+                FROM book_genres bg
+                WHERE bg.book_id = b.id
+                AND bg.genre_id IN (
+                    SELECT bg2.genre_id
+                    FROM reading_progress rp
+                    JOIN book_genres bg2
+                        ON rp.book_id = bg2.book_id
+                    WHERE rp.user_id = ?
+                )
+            )
+            OR
+            EXISTS (
+                SELECT 1
+                FROM book_moods bm
+                WHERE bm.book_id = b.id
+                AND bm.mood_id IN (
+                    SELECT bm2.mood_id
+                    FROM reading_progress rp
+                    JOIN book_moods bm2
+                        ON rp.book_id = bm2.book_id
+                    WHERE rp.user_id = ?
+                )
+            )
+        )
+        ORDER BY b.created_at DESC
+    `;
+
+    const [rows] = await db.execute(query, [
+        userId,
+        userId,
+        userId,
+        userId
+    ]);
+
+    return rows;
+};
 
 module.exports = {
     getAllBooks,
@@ -198,5 +316,7 @@ module.exports = {
     searchBooks,
     createBook,
     updateBook,
-    deactivateBook
+    deactivateBook,
+    getRecommendedBooks,
+    getBookSuggestions
 };
