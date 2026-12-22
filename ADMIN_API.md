@@ -171,3 +171,16 @@ Permanent account deletion remains disabled pending
 the final database privacy review.
 
 Live payment operations remain disabled.
+
+## Books catalogue statistics
+
+The administrator dashboard includes a books object:
+
+- total: All book records.
+- active: Publicly available books.
+- inactive: Deactivated books.
+- categories: Total book categories.
+- genres: Total book genres.
+- moods: Total book moods.
+
+Requires the books_reading.sql migration.

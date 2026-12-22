@@ -224,8 +224,27 @@ async function getDashboard(adminId) {
             FROM newspaper_submissions
         `);
 
+        const books = await summary(`
+            SELECT
+                COUNT(*) AS total,
+                COALESCE(SUM(is_active = 1), 0) AS active,
+                COALESCE(SUM(is_active = 0), 0) AS inactive
+            FROM books
+        `);
+
+        const bookTaxonomy = await summary(`
+            SELECT
+                (SELECT COUNT(*) FROM categories) AS categories,
+                (SELECT COUNT(*) FROM genres) AS genres,
+                (SELECT COUNT(*) FROM moods) AS moods
+        `);
+
         return {
             generatedAt: new Date().toISOString(),
+            books: {
+                ...books,
+                ...bookTaxonomy
+            },
             users,
             stories,
             publications,

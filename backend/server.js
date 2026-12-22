@@ -112,6 +112,8 @@ app.use(
 
 app.use("/api/admin", require("./routes/adminRoutes"));
 
+app.use("/api/books", require("./routes/booksRoutes"));
+
 app.use(notFound);
 app.use(errorHandler);
 
