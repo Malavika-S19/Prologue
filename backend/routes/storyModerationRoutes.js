@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const express = require("express");
 
@@ -67,6 +67,23 @@ router.post(
     "/reports/:reportId/resolve",
     writeLimiter,
     controller.resolveReport
+);
+
+const reviewController = require(
+    "../controllers/storyReviewModerationController"
+);
+
+router.get(
+    "/reviews",
+    allowRoles("admin"),
+    reviewController.list
+);
+
+router.post(
+    "/reviews/:reviewId/action",
+    allowRoles("admin"),
+    writeLimiter,
+    reviewController.moderate
 );
 
 module.exports = router;
