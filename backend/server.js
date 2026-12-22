@@ -110,6 +110,8 @@ app.use(
     require("./routes/notificationRoutes")
 );
 
+app.use("/api/admin", require("./routes/adminRoutes"));
+
 app.use(notFound);
 app.use(errorHandler);
 
