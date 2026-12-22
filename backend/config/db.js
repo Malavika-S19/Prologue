@@ -43,4 +43,17 @@ if (process.env.DB_SSL === "true") {
 // Create database connection pool
 const pool = mysql.createPool(dbConfig);
 
+// Keep MySQL session timestamps consistent with UTC.
+pool.on("connection", (connection) => {
+    connection.query(
+        "SET SESSION time_zone = '+00:00'",
+        (error) => {
+            if (error) {
+                console.error("Database timezone initialization failed.");
+                connection.destroy();
+            }
+        }
+    );
+});
+
 module.exports = pool;
