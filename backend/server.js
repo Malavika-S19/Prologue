@@ -30,6 +30,8 @@ const {
     stopNewspaperScheduler
 } = require("./services/newspaperSchedulerService");
 
+const membershipRoutes = require("./routes/membershipRoutes");
+
 const app = express();
 
 const PORT = Number(process.env.PORT || 3000);
@@ -95,6 +97,8 @@ app.use("/api/literary", require("./routes/literaryRoutes"));
 app.use("/api/gallery", require("./routes/galleryRoutes"));
 
 app.use("/api/newspaper", require("./routes/newspaperRoutes"));
+
+app.use("/api/membership", membershipRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
