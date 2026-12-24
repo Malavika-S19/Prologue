@@ -1,5 +1,6 @@
 
 const readingHistoryModel = require("../models/readingHistoryModel");
+const achievementsModel = require("../models/achievementsModel");
 const pool = require("../config/db");
 
 // Validate positive integer IDs
@@ -12,7 +13,8 @@ const isValidId = (id) => {
 const getReadingHistory = async (req, res, next) => {
     try {
         const userId = req.user.id;
-        const history = await readingHistoryModel.getReadingHistory(userId);
+        const history =
+            await readingHistoryModel.getReadingHistory(userId);
 
         res.status(200).json({
             success: true,
@@ -37,10 +39,11 @@ const getReadingHistoryByBook = async (req, res, next) => {
         }
 
         const userId = req.user.id;
-        const history = await readingHistoryModel.getReadingHistoryByBook(
-            userId,
-            Number(bookId)
-        );
+        const history =
+            await readingHistoryModel.getReadingHistoryByBook(
+                userId,
+                Number(bookId)
+            );
 
         res.status(200).json({
             success: true,
@@ -70,12 +73,15 @@ const createReadingHistory = async (req, res, next) => {
         }
 
         if (
-            !Number.isSafeInteger(pages_read) || pages_read < 0 ||
-            !Number.isSafeInteger(minutes_read) || minutes_read < 0
+            !Number.isSafeInteger(pages_read) ||
+            pages_read < 0 ||
+            !Number.isSafeInteger(minutes_read) ||
+            minutes_read < 0
         ) {
             return res.status(400).json({
                 success: false,
-                message: "pages_read and minutes_read must be non-negative integers."
+                message:
+                    "pages_read and minutes_read must be non-negative integers."
             });
         }
 
@@ -83,17 +89,25 @@ const createReadingHistory = async (req, res, next) => {
         if (
             !activity_date ||
             !/^\d{4}-\d{2}-\d{2}$/.test(activity_date) ||
-            Number.isNaN(Date.parse(`${activity_date}T00:00:00Z`)) ||
-            new Date(`${activity_date}T00:00:00Z`).toISOString().slice(0, 10) !== activity_date
+            Number.isNaN(
+                Date.parse(`${activity_date}T00:00:00Z`)
+            ) ||
+            new Date(
+                `${activity_date}T00:00:00Z`
+            ).toISOString().slice(0, 10) !== activity_date
         ) {
             return res.status(400).json({
                 success: false,
-                message: "A valid activity_date in YYYY-MM-DD format is required."
+                message:
+                    "A valid activity_date in YYYY-MM-DD format is required."
             });
         }
 
         // Prevent future activity dates
-        if (activity_date > new Date().toISOString().slice(0, 10)) {
+        if (
+            activity_date >
+            new Date().toISOString().slice(0, 10)
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Activity date cannot be in the future."
@@ -113,18 +127,69 @@ const createReadingHistory = async (req, res, next) => {
             });
         }
 
-        const historyId = await readingHistoryModel.createReadingHistory(
-            req.user.id,
-            Number(book_id),
-            pages_read,
-            minutes_read,
-            activity_date
-        );
+        // Save reading history
+        const historyId =
+            await readingHistoryModel.createReadingHistory(
+                req.user.id,
+                Number(book_id),
+                pages_read,
+                minutes_read,
+                activity_date
+            );
+
+        // Store achievement results independently
+        let achievementData = {
+            totalPagesRead: null,
+            newlyAwarded: 0,
+            longestStreak: null,
+            newlyAwardedStreaks: 0
+        };
+
+        // Award page-reading achievements
+        try {
+            const achievementResult =
+                await achievementsModel.awardPagesReadAchievements(
+                    req.user.id
+                );
+
+            achievementData.totalPagesRead =
+                achievementResult.totalPagesRead;
+
+            achievementData.newlyAwarded =
+                achievementResult.newlyAwarded;
+        } catch (error) {
+            console.error(
+                "Page achievement awarding failed:",
+                error.code || error.message
+            );
+        }
+
+        // Award reading-streak achievements independently
+        try {
+            const streakResult =
+                await achievementsModel.awardReadingStreakAchievements(
+                    req.user.id
+                );
+
+            achievementData.longestStreak =
+                streakResult.longestStreak;
+
+            achievementData.newlyAwardedStreaks =
+                streakResult.newlyAwarded;
+        } catch (error) {
+            console.error(
+                "Reading streak achievement awarding failed:",
+                error.code || error.message
+            );
+        }
 
         res.status(201).json({
             success: true,
             message: "Reading history recorded successfully.",
-            data: { id: historyId }
+            data: {
+                id: historyId
+            },
+            achievements: achievementData
         });
     } catch (error) {
         next(error);
@@ -143,10 +208,11 @@ const deleteReadingHistory = async (req, res, next) => {
             });
         }
 
-        const deleted = await readingHistoryModel.deleteReadingHistory(
-            req.user.id,
-            Number(id)
-        );
+        const deleted =
+            await readingHistoryModel.deleteReadingHistory(
+                req.user.id,
+                Number(id)
+            );
 
         if (!deleted) {
             return res.status(404).json({

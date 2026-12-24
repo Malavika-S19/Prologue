@@ -1,5 +1,6 @@
 
 const readingListsModel = require("../models/readingListsModel");
+const achievementsModel = require("../models/achievementsModel");
 
 const isValidId = (id) => {
     return Number.isSafeInteger(Number(id)) && Number(id) > 0;
@@ -65,9 +66,11 @@ const createReadingList = async (req, res, next) => {
             });
         }
 
-        if (description !== undefined &&
+        if (
+            description !== undefined &&
             description !== null &&
-            typeof description !== "string") {
+            typeof description !== "string"
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Description must be a string or null."
@@ -117,9 +120,11 @@ const updateReadingList = async (req, res, next) => {
             });
         }
 
-        if (description !== undefined &&
+        if (
+            description !== undefined &&
             description !== null &&
-            typeof description !== "string") {
+            typeof description !== "string"
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Description must be a string or null."
@@ -315,9 +320,32 @@ const updateBookInReadingList = async (req, res, next) => {
             });
         }
 
+        // Award achievements without affecting the successful status update
+        let achievementData = null;
+
+        if (reading_status === "completed") {
+            try {
+                const achievementResult =
+                    await achievementsModel.awardBookCompletionAchievements(
+                        req.user.id
+                    );
+
+                achievementData = {
+                    completedBooks: achievementResult.completedBooks,
+                    newlyAwarded: achievementResult.newlyAwarded
+                };
+            } catch (achievementError) {
+                console.error(
+                    "Book completion achievement awarding failed:",
+                    achievementError.code || achievementError.message
+                );
+            }
+        }
+
         res.status(200).json({
             success: true,
-            message: "Reading status updated successfully."
+            message: "Reading status updated successfully.",
+            achievements: achievementData
         });
     } catch (error) {
         next(error);

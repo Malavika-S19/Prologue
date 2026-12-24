@@ -1,3 +1,4 @@
+
 const db = require("../config/db");
 
 // Allowed sorting options (prevents unsafe SQL input)
@@ -49,31 +50,33 @@ const getAllBooks = async (filters = {}) => {
         query += ` AND b.category_id = ?`;
         params.push(categoryId);
     }
-    // Filter by genre
-if (genreId !== undefined && genreId !== null) {
-    query += `
-        AND EXISTS (
-            SELECT 1
-            FROM book_genres bg
-            WHERE bg.book_id = b.id
-            AND bg.genre_id = ?
-        )
-    `;
-    params.push(genreId);
-}
 
-// Filter by mood
-if (moodsId !== undefined && moodsId !== null) {
-    query += `
-        AND EXISTS (
-            SELECT 1
-            FROM book_moods bm
-            WHERE bm.book_id = b.id
-            AND bm.mood_id = ?
-        )
-    `;
-    params.push(moodsId);
-}
+    // Filter by genre
+    if (genreId !== undefined && genreId !== null) {
+        query += `
+            AND EXISTS (
+                SELECT 1
+                FROM book_genres bg
+                WHERE bg.book_id = b.id
+                AND bg.genre_id = ?
+            )
+        `;
+        params.push(genreId);
+    }
+
+    // Filter by mood
+    if (moodsId !== undefined && moodsId !== null) {
+        query += `
+            AND EXISTS (
+                SELECT 1
+                FROM book_moods bm
+                WHERE bm.book_id = b.id
+                AND bm.mood_id = ?
+            )
+        `;
+        params.push(moodsId);
+    }
+
     // Apply a safe sorting option
     const orderBy = SORT_OPTIONS[sortBy] || SORT_OPTIONS.newest;
     query += ` ORDER BY ${orderBy}`;
@@ -111,6 +114,7 @@ const searchBooks = async (searchTerm) => {
         sortBy: "title_asc"
     });
 };
+
 // Get book search suggestions
 const getBookSuggestions = async (searchTerm) => {
     if (!searchTerm || !searchTerm.trim()) {
@@ -181,6 +185,7 @@ const createBook = async (book) => {
 
     return result.insertId;
 };
+
 // Update book details
 const updateBook = async (id, book) => {
     const {
@@ -249,6 +254,7 @@ const deactivateBook = async (id) => {
 
     return result.affectedRows;
 };
+
 // Get personalized book recommendations
 const getRecommendedBooks = async (userId) => {
     const query = `
@@ -256,21 +262,28 @@ const getRecommendedBooks = async (userId) => {
             b.*,
             c.name AS category_name
         FROM books b
-        LEFT JOIN categories c ON b.category_id = c.id
+        LEFT JOIN categories c
+            ON b.category_id = c.id
         WHERE b.is_active = 1
+
+        -- Exclude books in the user's reading progress
         AND NOT EXISTS (
-        SELECT 1
-        FROM reading_progress rp
-        WHERE rp.book_id = b.id
-        AND rp.user_id = ?
-    )
-    AND NOT EXISTS (
-        SELECT 1
-        FROM reading_history rh
-        WHERE rh.book_id = b.id
-        AND rh.user_id = ?
-    )
+            SELECT 1
+            FROM reading_progress rp
+            WHERE rp.book_id = b.id
+            AND rp.user_id = ?
+        )
+
+        -- Exclude books in the user's reading history
+        AND NOT EXISTS (
+            SELECT 1
+            FROM reading_history rh
+            WHERE rh.book_id = b.id
+            AND rh.user_id = ?
+        )
+
         AND (
+            -- Match genres from reading progress
             EXISTS (
                 SELECT 1
                 FROM book_genres bg
@@ -279,11 +292,30 @@ const getRecommendedBooks = async (userId) => {
                     SELECT bg2.genre_id
                     FROM reading_progress rp
                     JOIN book_genres bg2
-                        ON rp.book_id = bg2.book_id
+                        ON bg2.book_id = rp.book_id
                     WHERE rp.user_id = ?
                 )
             )
+
             OR
+
+            -- Match genres from reading history
+            EXISTS (
+                SELECT 1
+                FROM book_genres bg
+                WHERE bg.book_id = b.id
+                AND bg.genre_id IN (
+                    SELECT bg2.genre_id
+                    FROM reading_history rh
+                    JOIN book_genres bg2
+                        ON bg2.book_id = rh.book_id
+                    WHERE rh.user_id = ?
+                )
+            )
+
+            OR
+
+            -- Match moods from reading progress
             EXISTS (
                 SELECT 1
                 FROM book_moods bm
@@ -292,15 +324,34 @@ const getRecommendedBooks = async (userId) => {
                     SELECT bm2.mood_id
                     FROM reading_progress rp
                     JOIN book_moods bm2
-                        ON rp.book_id = bm2.book_id
+                        ON bm2.book_id = rp.book_id
                     WHERE rp.user_id = ?
                 )
             )
+
+            OR
+
+            -- Match moods from reading history
+            EXISTS (
+                SELECT 1
+                FROM book_moods bm
+                WHERE bm.book_id = b.id
+                AND bm.mood_id IN (
+                    SELECT bm2.mood_id
+                    FROM reading_history rh
+                    JOIN book_moods bm2
+                        ON bm2.book_id = rh.book_id
+                    WHERE rh.user_id = ?
+                )
+            )
         )
+
         ORDER BY b.created_at DESC
     `;
 
     const [rows] = await db.execute(query, [
+        userId,
+        userId,
         userId,
         userId,
         userId,
