@@ -5,7 +5,7 @@ const pool = require("../config/db");
 const getAllAchievements = async () => {
     const [rows] = await pool.query(
         `SELECT id, name, description, achievement_type,
-                target_value, created_at
+                threshold_value, created_at
          FROM achievements
          ORDER BY id ASC`
     );
@@ -22,7 +22,7 @@ const getUserAchievements = async (userId) => {
             a.name,
             a.description,
             a.achievement_type,
-            a.target_value,
+            a.threshold_value,
             ua.earned_at
          FROM user_achievements ua
          JOIN achievements a
@@ -39,7 +39,7 @@ const getUserAchievements = async (userId) => {
 const getAchievementById = async (achievementId) => {
     const [rows] = await pool.query(
         `SELECT id, name, description, achievement_type,
-                target_value, created_at
+                threshold_value, created_at
          FROM achievements
          WHERE id = ?`,
         [achievementId]
@@ -48,16 +48,28 @@ const getAchievementById = async (achievementId) => {
     return rows[0] || null;
 };
 
-// Automatically award book-completion achievements
+// Automatically award book-completion achievements.
+// A book counts if completed in a reading list OR progress is 100%.
+// UNION prevents counting the same book twice.
 const awardBookCompletionAchievements = async (userId) => {
     const [rows] = await pool.query(
-        `SELECT COUNT(DISTINCT rli.book_id) AS completed_books
-         FROM reading_list_items rli
-         JOIN reading_lists rl
-            ON rl.id = rli.reading_list_id
-         WHERE rl.user_id = ?
-           AND rli.reading_status = 'completed'`,
-        [userId]
+        `SELECT COUNT(*) AS completed_books
+         FROM (
+             SELECT rli.book_id
+             FROM reading_list_items rli
+             JOIN reading_lists rl
+                ON rl.id = rli.list_id
+             WHERE rl.user_id = ?
+               AND rli.status = 'completed'
+
+             UNION
+
+             SELECT rp.book_id
+             FROM reading_progress rp
+             WHERE rp.user_id = ?
+               AND rp.progress_percent >= 100
+         ) AS completed`,
+        [userId, userId]
     );
 
     const completedBooks = Number(rows[0].completed_books);
@@ -68,7 +80,7 @@ const awardBookCompletionAchievements = async (userId) => {
          SELECT ?, id
          FROM achievements
          WHERE achievement_type = 'books_completed'
-           AND target_value <= ?`,
+           AND threshold_value <= ?`,
         [userId, completedBooks]
     );
 
@@ -95,7 +107,7 @@ const awardPagesReadAchievements = async (userId) => {
          SELECT ?, id
          FROM achievements
          WHERE achievement_type = 'pages_read'
-           AND target_value <= ?`,
+           AND threshold_value <= ?`,
         [userId, totalPagesRead]
     );
 
@@ -168,12 +180,41 @@ const awardReadingStreakAchievements = async (userId) => {
          SELECT ?, id
          FROM achievements
          WHERE achievement_type = 'reading_streak'
-           AND target_value <= ?`,
+           AND threshold_value <= ?`,
         [userId, longestStreak]
     );
 
     return {
         longestStreak,
+        newlyAwarded: result.affectedRows
+    };
+};
+
+// Automatically award achievements for approved reviews only.
+// Call this after a review has successfully been approved.
+const awardApprovedReviewAchievements = async (userId) => {
+    const [rows] = await pool.query(
+        `SELECT COUNT(*) AS approved_reviews
+         FROM book_reviews
+         WHERE user_id = ?
+           AND moderation_status = 'approved'`,
+        [userId]
+    );
+
+    const approvedReviews = Number(rows[0].approved_reviews);
+
+    const [result] = await pool.query(
+        `INSERT IGNORE INTO user_achievements
+            (user_id, achievement_id)
+         SELECT ?, id
+         FROM achievements
+         WHERE achievement_type = 'reviews_written'
+           AND threshold_value <= ?`,
+        [userId, approvedReviews]
+    );
+
+    return {
+        approvedReviews,
         newlyAwarded: result.affectedRows
     };
 };
@@ -184,5 +225,6 @@ module.exports = {
     getAchievementById,
     awardBookCompletionAchievements,
     awardPagesReadAchievements,
-    awardReadingStreakAchievements
+    awardReadingStreakAchievements,
+    awardApprovedReviewAchievements
 };

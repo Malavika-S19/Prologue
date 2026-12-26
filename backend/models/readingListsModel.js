@@ -45,6 +45,7 @@ const createReadingList = async (userId, data) => {
     return getReadingListById(result.insertId, userId);
 };
 
+// Update a reading list
 const updateReadingList = async (listId, userId, data) => {
     const [existingList] = await pool.query(
         `SELECT id FROM reading_lists
@@ -88,18 +89,19 @@ const getBooksInReadingList = async (listId, userId) => {
     const [rows] = await pool.query(
         `SELECT
             rli.id,
-            rli.reading_list_id,
+            rli.list_id AS reading_list_id,
             rli.book_id,
-            rli.reading_status,
+            rli.status AS reading_status,
             rli.added_at,
-            rli.completed_at,
             b.title,
             b.author,
             b.cover_image_url
          FROM reading_list_items rli
-         JOIN reading_lists rl ON rl.id = rli.reading_list_id
-         JOIN books b ON b.id = rli.book_id
-         WHERE rli.reading_list_id = ?
+         JOIN reading_lists rl
+            ON rl.id = rli.list_id
+         JOIN books b
+            ON b.id = rli.book_id
+         WHERE rli.list_id = ?
            AND rl.user_id = ?
          ORDER BY rli.added_at DESC`,
         [listId, userId]
@@ -112,7 +114,7 @@ const getBooksInReadingList = async (listId, userId) => {
 const addBookToReadingList = async (listId, userId, bookId) => {
     const [result] = await pool.query(
         `INSERT INTO reading_list_items
-            (reading_list_id, book_id, reading_status)
+            (list_id, book_id, status)
          SELECT ?, ?, 'want_to_read'
          FROM reading_lists
          WHERE id = ? AND user_id = ?`,
@@ -126,13 +128,20 @@ const addBookToReadingList = async (listId, userId, bookId) => {
     return getBooksInReadingList(listId, userId);
 };
 
-const updateBookInReadingList = async (listId, userId, bookId, status) => {
+// Update a book's reading status
+
+const updateBookInReadingList = async (
+    listId,
+    userId,
+    bookId,
+    status
+) => {
     const [existingItem] = await pool.query(
         `SELECT rli.id
          FROM reading_list_items rli
          JOIN reading_lists rl
-            ON rl.id = rli.reading_list_id
-         WHERE rli.reading_list_id = ?
+            ON rl.id = rli.list_id
+         WHERE rli.list_id = ?
            AND rli.book_id = ?
            AND rl.user_id = ?`,
         [listId, bookId, userId]
@@ -145,30 +154,30 @@ const updateBookInReadingList = async (listId, userId, bookId, status) => {
     await pool.query(
         `UPDATE reading_list_items rli
          JOIN reading_lists rl
-            ON rl.id = rli.reading_list_id
-         SET
-            rli.reading_status = ?,
-            rli.completed_at = CASE
-                WHEN ? = 'completed' THEN CURRENT_TIMESTAMP
-                ELSE NULL
-            END
-         WHERE rli.reading_list_id = ?
+            ON rl.id = rli.list_id
+         SET rli.status = ?
+         WHERE rli.list_id = ?
            AND rli.book_id = ?
            AND rl.user_id = ?`,
-        [status, status, listId, bookId, userId]
+        [status, listId, bookId, userId]
     );
 
     return true;
 };
 
+
 // Remove a book from a reading list
-const removeBookFromReadingList = async (listId, userId, bookId) => {
+const removeBookFromReadingList = async (
+    listId,
+    userId,
+    bookId
+) => {
     const [result] = await pool.query(
         `DELETE rli
          FROM reading_list_items rli
          JOIN reading_lists rl
-            ON rl.id = rli.reading_list_id
-         WHERE rli.reading_list_id = ?
+            ON rl.id = rli.list_id
+         WHERE rli.list_id = ?
            AND rli.book_id = ?
            AND rl.user_id = ?`,
         [listId, bookId, userId]
